@@ -12,6 +12,7 @@ struct PasteStackView: View {
 
     @EnvironmentObject private var themeManager: ThemeManager
     @State private var stack: [ClipItem] = []
+    @State private var selectedHash: String?
     @State private var reversed = false
     @State private var hasCollected = false
     @State private var localMonitor: Any?
@@ -200,9 +201,15 @@ struct PasteStackView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(position == 1 ? spec.accent : spec.cardBorder.opacity(0.6),
+                .stroke(selectedHash == item.contentHash || position == 1 ? spec.accent : spec.cardBorder.opacity(0.6),
                         lineWidth: spec.cardBorderWidth)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .onTapGesture { selectedHash = item.contentHash }
+        .onDrag { NexusDragPayload.provider(for: item) }
+        .contextMenu {
+            Button("Eliminar", role: .destructive) { delete(item) }
+        }
     }
 
     // MARK: - Collection session
@@ -210,6 +217,7 @@ struct PasteStackView: View {
     /// Every ⇧⌘C starts a fresh, empty session.
     private func resetSession() {
         stack = []
+        selectedHash = nil
         reversed = false
         hasCollected = false
         axTrusted = PasteService.isAccessibilityTrusted
@@ -224,6 +232,7 @@ struct PasteStackView: View {
         guard let latest = StorageService.shared.recentItems(limit: 1).first else { return }
         guard !stack.contains(where: { $0.contentHash == latest.contentHash }) else { return }
         stack.append(latest)
+        if selectedHash == nil { selectedHash = latest.contentHash }
         hasCollected = true
         // In FIFO mode the pasteboard must hold the OLDEST pending item,
         // not the one just copied.
@@ -246,14 +255,24 @@ struct PasteStackView: View {
             stack.removeFirst()
         }
         if stack.isEmpty {
+            selectedHash = nil
             close()
         } else {
             // Small delay so the paste in flight reads the old contents
             // before we replace the pasteboard with the next item.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                selectedHash = orderedStack.first?.contentHash
                 armNextItem()
             }
         }
+    }
+
+    private func delete(_ item: ClipItem) {
+        let wasNext = orderedStack.first?.contentHash == item.contentHash
+        StorageService.shared.delete(item)
+        stack.removeAll { $0.contentHash == item.contentHash }
+        selectedHash = orderedStack.first?.contentHash
+        if wasNext { armNextItem() }
     }
 
     private func close() {
@@ -277,6 +296,13 @@ struct PasteStackView: View {
             if event.keyCode == 53 { // Escape
                 close()
                 return nil
+            }
+            if event.keyCode == 51 || event.keyCode == 117 { // Delete / Forward Delete
+                if let selectedHash,
+                   let item = stack.first(where: { $0.contentHash == selectedHash }) {
+                    delete(item)
+                    return nil
+                }
             }
             if isPasteEvent(event), !PasteService.recentlySynthesizedPaste {
                 consumeAfterPaste()
