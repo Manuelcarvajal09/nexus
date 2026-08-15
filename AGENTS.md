@@ -35,6 +35,10 @@ Do not run two Nexus bundles simultaneously: both use the same legacy storage pa
 
 Use `NexusDragPayload.provider(for:)` for all clip card drags. It exports native content and an own-process UTI for pinboard membership. Never drag `contentHash` as public text.
 
+`WindowDragHandle` is the transparent AppKit drag area in the top chrome of
+Main Panel and Nexus Stack. Keep it out of clip rows so moving a panel never
+competes with outgoing clip drag and drop.
+
 ## Menu Bar Asset
 
 The master icon is `Brand/Icono_nexus.png`. Runtime uses bundled `NexusStatusIcon.png` and `NexusStatusIcon@2x.png`; never load the master by absolute path at runtime. Keep `isTemplate = true` for status-item rendering.

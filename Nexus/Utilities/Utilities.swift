@@ -93,6 +93,7 @@ final class FloatingPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         hidesOnDeactivate = false
+        isMovable = true
         isMovableByWindowBackground = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         animationBehavior = .utilityWindow
@@ -142,6 +143,25 @@ final class FloatingPanel: NSPanel {
             hasPlacedFrame = true
         }
         makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Transparent AppKit title-bar substitute for borderless SwiftUI panels.
+/// It is intentionally used only in each panel's top chrome, leaving cards
+/// free to handle click, context menu, deletion, and outgoing clip drags.
+struct WindowDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> WindowDragHandleView {
+        WindowDragHandleView()
+    }
+
+    func updateNSView(_ nsView: WindowDragHandleView, context: Context) {}
+}
+
+final class WindowDragHandleView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
     }
 }
 

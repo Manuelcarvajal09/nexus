@@ -29,11 +29,16 @@ struct MainPanelView: View {
     var body: some View {
         let spec = themeManager.spec
         VStack(spacing: 0) {
-            TrafficLightButtons(panel: panel) { panel?.orderOut(nil) }
-                .padding(.leading, 12)
-                .padding(.top, 12)
-                .padding(.bottom, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                TrafficLightButtons(panel: panel) { panel?.orderOut(nil) }
+                // Native AppKit drag target for this borderless panel.
+                WindowDragHandle()
+                    .frame(maxWidth: .infinity, minHeight: 18)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 2)
             HStack(spacing: 0) {
                 PinboardSidebar(selection: $selectedPinboard, pinboards: pinboards, onChanged: reload)
                 Divider().overlay(spec.cardBorder.opacity(0.5))

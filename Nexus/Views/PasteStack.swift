@@ -30,8 +30,13 @@ struct PasteStackView: View {
     var body: some View {
         let spec = themeManager.spec
         VStack(spacing: 10) {
-            TrafficLightButtons(panel: panel) { close() }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                TrafficLightButtons(panel: panel) { close() }
+                // Keep the drag target out of Stack rows so clip drags stay
+                // independent from moving the window.
+                WindowDragHandle()
+                    .frame(maxWidth: .infinity, minHeight: 18)
+            }
             header(spec: spec)
 
             if !axTrusted {
