@@ -10,6 +10,8 @@ final class StorageService {
 
     private let container: NSPersistentContainer
     var context: NSManagedObjectContext { container.viewContext }
+    private(set) var isStoreAvailable = false
+    private(set) var storeLoadError: Error?
 
     private init() {
         try? FileManager.default.createDirectory(
@@ -23,15 +25,17 @@ final class StorageService {
         description.shouldInferMappingModelAutomatically = true
         container.persistentStoreDescriptions = [description]
         container.loadPersistentStores { _, error in
-            if error != nil {
-                // Incompatible store from a previous schema: start fresh
-                // rather than refusing to launch.
-                try? FileManager.default.removeItem(at: storeURL)
-                self.container.loadPersistentStores { _, _ in }
+            if let error {
+                // Never delete a user's clipboard history because Core Data
+                // cannot open it. Keep the store intact for backup/recovery.
+                self.storeLoadError = error
+                NSLog("Nexus could not open persistent store at %@: %@", storeURL.path, error.localizedDescription)
+            } else {
+                self.isStoreAvailable = true
+                self.migrateLegacySinglePinboard()
             }
         }
         context.automaticallyMergesChangesFromParent = true
-        migrateLegacySinglePinboard()
     }
 
     /// One-time upgrade for items pinned before multi-pinboard support: the
@@ -297,7 +301,11 @@ final class StorageService {
     }
 
     func save() {
-        guard context.hasChanges else { return }
-        try? context.save()
+        guard isStoreAvailable, context.hasChanges else { return }
+        do {
+            try context.save()
+        } catch {
+            NSLog("Nexus could not save persistent store: %@", error.localizedDescription)
+        }
     }
 }
