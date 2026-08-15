@@ -1,57 +1,132 @@
 # Nexus
 
-Gestor de portapapeles para macOS. App de barra de menús (sin icono en el Dock).
+Nexus is a local macOS clipboard manager and menu bar utility. It captures text, URLs, images, and file references, keeps a searchable history, and provides pinboards plus a temporary Nexus Stack collection session.
 
-## Uso
+## Features
 
-| Atajo | Acción |
-|---|---|
-| ⇧⌘V | Panel principal: historial, búsqueda, pinboards |
-| ⇧⌘C | Nexus stack: sesión de recolección (ver abajo) |
-| ↩ | Pega el item seleccionado en la app activa |
-| ⌘1–9 | Pegado rápido por posición |
-| ⎋ / ✕ | Cierra el panel |
+- Clipboard capture every 0.5 seconds with SHA-256 deduplication.
+- Text, URL, image, and file-reference history backed by Core Data/SQLite.
+- Searchable main panel, pinboards, themes, global shortcuts, and launch at login.
+- Nexus Stack: collect clips in a temporary FIFO or LIFO session, then paste them in order.
+- Native outgoing drag and drop for text, URLs, PNG images, and file URLs.
+- Persistent clip deletion from the main panel and Nexus Stack.
 
-### Nexus stack
+## Requirements
 
-1. Pulsa ⇧⌘C: se abre vacío, anclado a la derecha y **siempre encima de todo**.
-2. Copia con ⌘C en cualquier app: cada copia se añade al stack.
-3. Pega con ⌘V donde quieras: cada pegado consume el siguiente item
-   (FIFO por defecto; el botón ↑↓ cambia a LIFO).
-4. Al pegar el último item, la ventana se cierra sola.
+- macOS 14.0 or later.
+- Apple Silicon (`arm64`).
+- Xcode Command Line Tools. Full Xcode is optional.
+- Accessibility permission for synthetic paste and Nexus Stack paste detection.
 
-Todas las ventanas son redimensionables y recuerdan su tamaño y posición.
+## Installation
 
-- **Doble clic** en una tarjeta = pegar. **Arrastra** una tarjeta a un pinboard del sidebar para fijarla.
-- Los items del historial se borran automáticamente a los **30 días**; los pinboards son **permanentes**.
-- 5 temas intercambiables en Ajustes: Liquid Glass, Minimalista, Material 3 Expressive, Storem y Tech Neon.
-- Los atajos son editables en Ajustes, junto con arranque al login, ignorar gestores de contraseñas y limpieza manual.
-
-## Permisos
-
-La primera vez que pegues, macOS pedirá permiso de **Accesibilidad**
-(Ajustes del Sistema → Privacidad y seguridad → Accesibilidad → Nexus).
-Sin él, Nexus copia al portapapeles pero no puede pulsar ⌘V por ti.
-
-## Datos
-
-- Historial: `~/Documents/Nexus/data/Nexus.sqlite` (Core Data, local)
-- Configuración: UserDefaults
-
-## Build
+Build and explicitly install the release bundle:
 
 ```sh
-./build.sh   # compila con swiftc (Command Line Tools) y genera Nexus.app
+cd /Users/manuel/Documents/Nexus
+./build.sh --install
+open /Users/manuel/Documents/Nexus/Nexus.app
 ```
 
-Notas técnicas:
+The first launch may require granting Nexus Accessibility access in System Settings.
 
-- Esta máquina solo tiene Command Line Tools (sin Xcode), por lo que el build
-  usa `swiftc` directamente en lugar de `xcodebuild`. `Nexus.xcodeproj` está
-  incluido y funciona si instalas Xcode (`xcodebuild -scheme Nexus`).
-- La persistencia usa **Core Data** (la base de SwiftData) en vez de SwiftData:
-  el plugin de macros `@Model` de SwiftData solo se distribuye con Xcode
-  completo y no puede compilarse con las Command Line Tools. La API interna
-  (`StorageService`) y la ubicación de los datos son las especificadas.
-- Compilado contra el SDK de macOS 26.5 (el SDK 27 beta requiere plugins de
-  macros de SwiftUI exclusivos de Xcode). Target mínimo: macOS 14.0, arm64.
+## Architecture
+
+Nexus uses Swift and SwiftUI hosted by AppKit. `AppDelegate` owns the menu bar item and non-activating `FloatingPanel` windows. `ClipboardMonitor` polls `NSPasteboard`; `StorageService` persists clips through Core Data to SQLite; `PasteService` writes data back to the pasteboard and optionally sends `Cmd-V`.
+
+## Project Structure
+
+```text
+Nexus/
+├── Nexus/                 Swift source
+│   ├── App/               App lifecycle and global hotkeys
+│   ├── Models/            Core Data managed objects
+│   ├── Services/          Clipboard, storage, themes, link previews
+│   ├── Utilities/         Floating panel, paste, drag providers
+│   ├── Views/             Main panel, Stack, settings, components
+│   └── Resources/         Bundled runtime resources
+├── Brand/                 Source branding assets
+├── Support/Info.plist     Bundle identity and version
+├── build.sh               Reproducible release build
+└── docs/                  Maintenance documentation
+```
+
+## Clipboard Pipeline
+
+`ClipboardMonitor` observes `NSPasteboard.changeCount`, skips concealed and optionally password-manager clipboard content, then captures files, images, URLs, or text in that order. `StorageService.capture` deduplicates by SHA-256: recopying identical content updates its timestamp and source metadata rather than creating a duplicate row.
+
+## Nexus Stack
+
+Open Stack with `Shift-Cmd-C`. It starts empty, collects new clipboard captures, and arms the next clip on the system pasteboard. Real `Cmd-V` consumes clips FIFO by default or LIFO when reversed. Stack state is temporary and resets when closed.
+
+Select a Stack row by clicking it. Right-click and choose **Eliminar**, or press Delete/Backspace, to remove the clip persistently from Core Data and SQLite. `Constants.maxStackItems` remains a legacy unused constant; the current collection session is intentionally not capped.
+
+## Drag and Drop
+
+`NexusDragPayload` creates the single source of truth for card drag providers.
+
+- Text: `NSString`.
+- URL: `NSURL` plus text fallback.
+- Image: PNG data.
+- File: native file URL for the first captured file reference.
+
+An internal custom UTI is included only for pinboard drops. External applications receive real content, never Core Data IDs or content hashes.
+
+## Menu Bar
+
+`AppDelegate.setUpStatusItem()` loads `NexusStatusIcon` and marks it as a template image so macOS handles light, dark, and highlighted status-item appearances.
+
+- Master asset: `Brand/Icono_nexus.png`.
+- Derived runtime assets: `Nexus/Resources/NexusStatusIcon.png` (18x18) and `NexusStatusIcon@2x.png` (36x36).
+- `build.sh` copies runtime resources into `Nexus.app`; the app never loads the master asset by absolute path.
+
+## Storage
+
+Current production storage is deliberately preserved at:
+
+```text
+/Users/manuel/Documents/Nexus/data/
+```
+
+The main store is `Nexus.sqlite`; retain its `-wal`, `-shm`, and `.Nexus_SUPPORT/` siblings. This hardcoded location is legacy architecture and must not be moved without a deliberate migration. If Core Data cannot open the store, Nexus logs the error and preserves the files rather than deleting history.
+
+## Preferences
+
+Preferences, window frames, hotkeys, theme, and login setting are stored at:
+
+```text
+~/Library/Preferences/mx.com.storem.nexus.plist
+```
+
+## Backup and Restore
+
+Quit Nexus before either operation.
+
+```sh
+ditto data data-backup-manual-YYYYMMDD-HHMMSS
+```
+
+To restore, quit Nexus and replace `data/` with a complete backup copy. Do not restore only the SQLite file when a WAL, SHM, or `.Nexus_SUPPORT/` directory is present.
+
+## Build and Release
+
+```sh
+./build.sh --test     # build a separate Nexus-Test.app
+./build.sh --release  # build build/Release/Nexus.app
+./build.sh --install  # build, strict-verify, then explicitly replace Nexus.app
+```
+
+The script builds with `swiftc`, bundles resources, clears bundle-only Finder/File Provider xattrs, signs with `Nexus Local Signing` when available, and requires `codesign --verify --strict` to pass.
+
+## Updating and Uninstalling
+
+Use `./build.sh --install` only after validating `--test` or `--release`. Removing only `Nexus.app` does not remove history or preferences. To fully uninstall, quit Nexus and manually remove the app, data directory, and preferences only after taking a backup.
+
+## Troubleshooting
+
+- Stack does not consume pastes: verify Accessibility permission and stable signing identity.
+- Automatic paste only copies: grant Accessibility permission.
+- Build fails strict signing: rerun `./build.sh --release`; the script retries bundle-local xattr cleanup.
+- Store cannot open: do not delete `data/`; preserve it and restore from a verified backup if necessary.
+
+See `docs/` and `AGENTS.md` for maintenance details.

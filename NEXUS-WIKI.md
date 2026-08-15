@@ -241,3 +241,22 @@ open ~/Documents/Nexus/Nexus.app
   referencias visuales del usuario.
 - Preferencias del usuario conocidas: interfaz en español, apps de barra de menús
   limpias, estética Apple-like, no quiere re-conceder permisos repetidamente.
+
+---
+
+## 9. Mantenimiento 1.1.0 (2026-08-15)
+
+- El source oficial ahora está protegido por Git. Los datos `data/`, sus backups,
+  bundles y productos de build se excluyen deliberadamente.
+- `StorageService` conserva el store si Core Data no logra abrirlo; ya no borra
+  silenciosamente `Nexus.sqlite` como recuperación ante un esquema incompatible.
+- Los cards del panel principal y las filas de Nexus Stack exportan contenido
+  nativo al arrastrar: texto, URL, PNG o URL de archivo. Los hashes solo viajan
+  dentro del proceso para el drop a pinboards.
+- Nexus Stack permite seleccionar una fila, eliminarla mediante menú contextual
+  o Delete/Backspace, y persiste ese borrado en Core Data.
+- El icono de la barra de menús usa `NexusStatusIcon`, derivado de
+  `Brand/Icono_nexus.png` e incluido en el bundle a 18x18 y 36x36. La imagen se
+  marca como template para que macOS la adapte al estado de la barra.
+- El build oficial es `./build.sh --release`; `--test` deja un bundle separado y
+  `--install` es la única modalidad que sustituye `Nexus.app`.
