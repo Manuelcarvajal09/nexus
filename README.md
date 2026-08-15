@@ -61,7 +61,7 @@ Open Stack with `Shift-Cmd-C`. It starts empty, collects new clipboard captures,
 
 Select a Stack row by clicking it. Right-click and choose **Eliminar**, or press Delete/Backspace, to remove the clip persistently from Core Data and SQLite. `Constants.maxStackItems` remains a legacy unused constant; the current collection session is intentionally not capped.
 
-Both borderless panels have a transparent native AppKit drag handle in their top chrome, beside the traffic lights. Drag there to move the panel; clip rows remain reserved for clip selection and drag-and-drop.
+Both borderless panels overlay a transparent native AppKit drag handle on the trailing part of their top chrome, beside the traffic lights. The overlay does not affect vertical layout. Drag there to move the panel; clip rows remain reserved for clip selection and drag-and-drop.
 
 ## Drag and Drop
 

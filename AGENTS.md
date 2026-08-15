@@ -35,9 +35,10 @@ Do not run two Nexus bundles simultaneously: both use the same legacy storage pa
 
 Use `NexusDragPayload.provider(for:)` for all clip card drags. It exports native content and an own-process UTI for pinboard membership. Never drag `contentHash` as public text.
 
-`WindowDragHandle` is the transparent AppKit drag area in the top chrome of
-Main Panel and Nexus Stack. Keep it out of clip rows so moving a panel never
-competes with outgoing clip drag and drop.
+`WindowDragHandle` is a transparent AppKit bridge that calls
+`window.performDrag(with:)`. It is overlaid on a non-interactive trailing part
+of the top chrome, so it never participates in vertical layout or covers clip
+rows, traffic lights, or outgoing clip drag and drop.
 
 ## Menu Bar Asset
 

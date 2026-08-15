@@ -30,13 +30,14 @@ struct PasteStackView: View {
     var body: some View {
         let spec = themeManager.spec
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                TrafficLightButtons(panel: panel) { close() }
-                // Keep the drag target out of Stack rows so clip drags stay
-                // independent from moving the window.
-                WindowDragHandle()
-                    .frame(maxWidth: .infinity, minHeight: 18)
-            }
+            TrafficLightButtons(panel: panel) { close() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Overlay the existing top chrome instead of adding a layout
+                // row. Stack rows remain independent clip drag sources.
+                .overlay(alignment: .trailing) {
+                    WindowDragHandle()
+                        .frame(width: 180, height: 18)
+                }
             header(spec: spec)
 
             if !axTrusted {
