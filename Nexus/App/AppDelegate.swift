@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // AppKit recolors it automatically for light/dark menu bars and for
         // the highlighted (menu-open) state, so no manual appearance
         // swapping is needed — the standard macOS way to do this.
-        if let image = NSImage(named: "NexusIcon-Menubar") {
+        if let image = NSImage(named: "NexusStatusIcon") {
             image.size = NSSize(width: 18, height: 18)
             image.isTemplate = true
             image.accessibilityDescription = "Nexus"
