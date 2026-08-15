@@ -9,6 +9,7 @@
 # Generated application bundles and build products
 /build/
 /*.app/
+/*.app-backup-*/
 DerivedData/
 
 # macOS and Xcode user state
