@@ -72,7 +72,7 @@ struct PinboardSidebar: View {
         .onDrag {
             NSItemProvider(object: Self.reorderPrefix + board.objectID.uriRepresentation().absoluteString as NSString)
         }
-        .onDrop(of: [.plainText], isTargeted: nil) { providers in
+        .onDrop(of: [NexusDragPayload.clipHashType, .plainText], isTargeted: nil) { providers in
             drop(providers: providers, on: board)
         }
         .contextMenu {
@@ -124,15 +124,23 @@ struct PinboardSidebar: View {
 
     private func drop(providers: [NSItemProvider], on board: Pinboard) -> Bool {
         guard let provider = providers.first else { return false }
+        if provider.hasItemConformingToTypeIdentifier(NexusDragPayload.clipHashType.identifier) {
+            provider.loadDataRepresentation(forTypeIdentifier: NexusDragPayload.clipHashType.identifier) { data, _ in
+                guard let data, let hash = String(data: data, encoding: .utf8) else { return }
+                Task { @MainActor in
+                    guard let item = StorageService.shared.item(withHash: hash) else { return }
+                    item.addPinboard(board)
+                    StorageService.shared.save()
+                    onChanged()
+                }
+            }
+            return true
+        }
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let payload = object as? String else { return }
             Task { @MainActor in
                 if payload.hasPrefix(Self.reorderPrefix) {
                     reorder(draggedURIString: String(payload.dropFirst(Self.reorderPrefix.count)), onto: board)
-                } else if let item = StorageService.shared.item(withHash: payload) {
-                    item.addPinboard(board)
-                    StorageService.shared.save()
-                    onChanged()
                 }
             }
         }

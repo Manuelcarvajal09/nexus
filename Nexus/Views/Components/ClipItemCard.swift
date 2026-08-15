@@ -38,7 +38,7 @@ struct ClipItemCard: View {
                 // doesn't sit on top of the header's pin menu: a drag
                 // recognizer covering a Menu/NSPopUpButton wins the mouse-down
                 // over the menu's own click handling, making it unpressable.
-                .onDrag { NSItemProvider(object: item.contentHash as NSString) }
+                .onDrag { NexusDragPayload.provider(for: item) }
             footer(spec: spec, swatch: swatch)
         }
         .padding(12)

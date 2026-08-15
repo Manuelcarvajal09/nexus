@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import CryptoKit
+import UniformTypeIdentifiers
 
 // MARK: - Content hashing
 
@@ -13,6 +14,58 @@ enum ContentHasher {
 
     static func sha256(of string: String) -> String {
         sha256(of: Data(string.utf8))
+    }
+}
+
+// MARK: - Drag and drop
+
+enum NexusDragPayload {
+    /// Internal representation used only when a card is dropped onto a Nexus
+    /// pinboard. External targets receive one of the native representations
+    /// registered by `provider(for:)`, never this database hash.
+    static let clipHashType = UTType(exportedAs: "mx.com.storem.nexus.clip-hash")
+
+    static func provider(for item: ClipItem) -> NSItemProvider {
+        let provider: NSItemProvider
+
+        switch item.type {
+        case .text:
+            provider = NSItemProvider(object: (item.textContent ?? "") as NSString)
+        case .url:
+            let url = URL(string: item.textContent ?? "")
+            provider = url.map { NSItemProvider(object: $0 as NSURL) }
+                ?? NSItemProvider(object: (item.textContent ?? "") as NSString)
+            // URL-aware destinations receive a URL; text-only destinations can
+            // still request the original URL string.
+            provider.registerObject((item.textContent ?? "") as NSString, visibility: .all)
+        case .image:
+            provider = NSItemProvider()
+            if let data = item.imageData {
+                provider.registerDataRepresentation(
+                    forTypeIdentifier: UTType.png.identifier, visibility: .all
+                ) { completion in
+                    completion(data, nil)
+                    return nil
+                }
+            }
+        case .file:
+            let paths = (item.textContent ?? "")
+                .components(separatedBy: .newlines)
+                .filter { !$0.isEmpty }
+            if let path = paths.first {
+                provider = NSItemProvider(object: NSURL(fileURLWithPath: path))
+            } else {
+                provider = NSItemProvider()
+            }
+        }
+
+        provider.registerDataRepresentation(
+            forTypeIdentifier: clipHashType.identifier, visibility: .ownProcess
+        ) { completion in
+            completion(Data(item.contentHash.utf8), nil)
+            return nil
+        }
+        return provider
     }
 }
 
