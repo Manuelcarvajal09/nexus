@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import dbus_service, paths
 from .clipboard_monitor import ClipboardMonitor
+from .evdev_stack_watcher import EvdevStackWatcher
 from .global_shortcuts import GlobalShortcuts
 from .main_window import MainWindow
 from .paste_service import PasteService
@@ -49,11 +50,30 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
     log.info("Storage abierto en %s", paths.DB_PATH)
 
     monitor = ClipboardMonitor(storage)
-    paste_service = PasteService(on_write=monitor.suppress_next_change)
+    watcher = EvdevStackWatcher()
+    paste_service = PasteService(
+        on_write=monitor.suppress_next_change,
+        on_synthetic_paste=watcher.suppress_for,
+    )
     window = MainWindow(storage, paste_service)
 
     clip_stack = ClipStack(storage=storage, paste_service=paste_service)
     stack_window = StackWindow(clip_stack)
+
+    def on_real_paste_detected():
+        if stack_window.is_collecting() and stack_window.has_pending_items():
+            item = clip_stack.consume_after_real_paste()
+            log.info("Ctrl+V real detectado -> consumido del Stack: #%s", item.id if item else None)
+            stack_window.refresh()
+            if not stack_window.has_pending_items():
+                stack_window.hide()
+
+    watcher.paste_detected.connect(on_real_paste_detected)
+    if watcher.start():
+        log.info("Auto-avance del Stack activo (watcher de teclado real, grupo 'input' confirmado).")
+    else:
+        log.info("Auto-avance del Stack no disponible; usa \"Pegar siguiente (manual)\".")
+    app.aboutToQuit.connect(watcher.stop)
 
     def on_captured(item):
         log.info("Capturado clip #%s tipo=%s", item.id, item.kind)
@@ -101,18 +121,15 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
         def on_shortcut(action_id: str) -> None:
             log.info("Atajo global disparado: %s", action_id)
             if action_id == "toggle-stack":
-                if stack_window.is_collecting() and stack_window.has_pending_items():
-                    # Stack already open and holding items: this second (and
-                    # further) press means "paste the head into whatever has
-                    # focus right now and advance" -- the closest available
-                    # approximation to macOS's global Cmd+V monitor, since
-                    # Wayland has no safe way to observe an arbitrary app's
-                    # own Ctrl+V (see MIGRATION_LINUX.md).
-                    stack_window.advance()
+                if stack_window.isVisible():
+                    stack_window.hide()
                 else:
                     stack_window.show_and_focus()
             elif action_id == "toggle-main-panel":
-                window.show_and_focus()
+                if window.isVisible():
+                    window.hide()
+                else:
+                    window.show_and_focus()
 
         shortcuts.triggered.connect(on_shortcut)
         log.info(

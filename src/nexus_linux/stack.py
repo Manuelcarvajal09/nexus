@@ -60,6 +60,17 @@ class ClipStack:
             return None
         return self._items.pop(idx)
 
+    def consume_after_real_paste(self) -> Optional[ClipItem]:
+        """Called when EvdevStackWatcher detects a genuine external Ctrl+V:
+        the paste already happened for real, so -- unlike
+        paste_next_and_advance -- this must NOT synthesize another one, only
+        drop the consumed head and arm the following item. Mirrors
+        PasteStackView.consumeAfterPaste() exactly."""
+        item = self.consume_next()
+        if item is not None:
+            self.arm_next()
+        return item
+
     def paste_next_and_advance(self) -> Optional[ClipItem]:
         """One call = mirrors what a real Ctrl+V does in the original: paste
         the current head into whatever window has focus, remove it from the

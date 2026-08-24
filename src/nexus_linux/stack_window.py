@@ -1,13 +1,11 @@
 """UI for Nexus Stack: mirrors PasteStack.swift -- opens as a fresh, empty
 collection session; everything copied while it's open gets added (skipping
 same-session duplicates by content hash) and the next pending item stays
-armed on the clipboard. A real paste elsewhere consumes it in macOS via a
-global Accessibility key monitor; Wayland has no equivalent (see
-MIGRATION_LINUX.md, "Stack secuencial") so the closest safe approximation is
-letting the already-working Ctrl+Shift+C global shortcut itself perform
-"paste the head into whatever has focus, then advance" once the stack has
-items -- see app.py. The button here does the exact same thing for when the
-window is in front."""
+armed on the clipboard. Ctrl+Shift+C is a pure show/hide toggle (see app.py);
+a real Ctrl+V anywhere consumes the head and advances -- on macOS via a
+global Accessibility key monitor, on Linux via evdev_stack_watcher.py when
+enabled (see MIGRATION_LINUX.md, "Stack secuencial"). The "Pegar siguiente"
+button stays as a manual fallback for when that watcher isn't running."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
@@ -59,7 +57,6 @@ class StackWindow(QWidget):
         self._list = QListWidget()
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
-        self._list.currentItemChanged.connect(self._on_selection_changed)
         root.addWidget(self._list, stretch=1)
 
         self._empty_label = QLabel("Copia algo (Ctrl+C) para empezar a coleccionar en el Stack.")
@@ -69,19 +66,14 @@ class StackWindow(QWidget):
         root.addWidget(self._empty_label)
 
         hint = QLabel(
-            "Ctrl+Shift+C añade / pega el siguiente y avanza. "
-            "\"Pegar siguiente\" hace lo mismo desde aquí."
+            "Clic derecho en un elemento para eliminarlo del Stack. "
+            "Ctrl+V real consume y avanza al siguiente."
         )
         hint.setObjectName("subtitle")
         hint.setWordWrap(True)
         root.addWidget(hint)
 
         row1 = QHBoxLayout()
-        self._delete_selected_btn = QPushButton("Eliminar del Stack")
-        self._delete_selected_btn.setObjectName("danger")
-        self._delete_selected_btn.setEnabled(False)
-        self._delete_selected_btn.clicked.connect(self._on_delete_selected)
-        row1.addWidget(self._delete_selected_btn)
         row1.addStretch()
         clear_btn = QPushButton("Vaciar Stack")
         clear_btn.setObjectName("flat")
@@ -89,7 +81,7 @@ class StackWindow(QWidget):
         row1.addWidget(clear_btn)
         root.addLayout(row1)
 
-        self._paste_next_btn = QPushButton("📋 Pegar siguiente")
+        self._paste_next_btn = QPushButton("📋 Pegar siguiente (manual)")
         self._paste_next_btn.setObjectName("primary")
         self._paste_next_btn.clicked.connect(self.advance)
         root.addWidget(self._paste_next_btn)
@@ -132,10 +124,6 @@ class StackWindow(QWidget):
         self._empty_label.setVisible(count == 0)
         self._list.setVisible(count > 0)
         self._paste_next_btn.setEnabled(count > 0)
-        self._delete_selected_btn.setEnabled(self._list.currentItem() is not None)
-
-    def _on_selection_changed(self, current: QListWidgetItem, _previous) -> None:
-        self._delete_selected_btn.setEnabled(current is not None)
 
     def _toggle_order(self) -> None:
         self._stack.reversed_order = not self._stack.reversed_order
@@ -157,13 +145,6 @@ class StackWindow(QWidget):
     def _selected_item_id(self):
         current = self._list.currentItem()
         return current.data(Qt.ItemDataRole.UserRole) if current is not None else None
-
-    def _on_delete_selected(self) -> None:
-        item_id = self._selected_item_id()
-        if item_id is None:
-            return
-        self._stack.remove_persistent(item_id)
-        self.refresh()
 
     def _on_context_menu(self, pos) -> None:
         list_item = self._list.itemAt(pos)

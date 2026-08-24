@@ -32,10 +32,15 @@ WL_PASTE_BIN = shutil.which("wl-paste")
 
 
 class PasteService:
-    def __init__(self, on_write=None):
+    def __init__(self, on_write=None, on_synthetic_paste=None):
         """on_write: optional callback invoked right before writing to the
-        clipboard, so callers can suppress the monitor from re-capturing it."""
+        clipboard, so callers can suppress the monitor from re-capturing it.
+        on_synthetic_paste: optional callback invoked right before sending a
+        synthetic Ctrl+V via ydotool, so EvdevStackWatcher can ignore the
+        kernel-level keypress this itself generates (it's indistinguishable
+        from a real one at that layer)."""
         self._on_write = on_write
+        self._on_synthetic_paste = on_synthetic_paste
 
     def write_to_clipboard(self, item: ClipItem) -> bool:
         if WL_COPY_BIN is None:
@@ -95,6 +100,8 @@ class PasteService:
         unavailable so callers can fall back to 'paste it yourself'."""
         if not YDOTOOL_BIN:
             return False
+        if self._on_synthetic_paste:
+            self._on_synthetic_paste()
         try:
             subprocess.run(
                 [YDOTOOL_BIN, "key", "29:1", "47:1", "47:0", "29:0"],
