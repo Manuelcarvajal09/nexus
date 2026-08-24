@@ -52,7 +52,9 @@ Nexus-linux/
 │   ├── storage.py             SQLite, esquema y dedup SHA-256
 │   ├── clipboard_monitor.py   captura vía wl-paste --watch
 │   ├── paste_service.py       escritura vía wl-copy + paste sintético vía ydotool
-│   ├── stack.py                lógica de Nexus Stack (FIFO/LIFO) — aún sin UI
+│   ├── stack.py                lógica de Nexus Stack (FIFO/LIFO)
+│   ├── stack_window.py         ventana de Nexus Stack
+│   ├── styles.py                tema visual (QSS + glow)
 │   ├── global_shortcuts.py    registro de atajos vía kglobalaccel/D-Bus
 │   ├── main_window.py         panel principal (búsqueda, lista, menú contextual)
 │   └── paths.py               rutas XDG

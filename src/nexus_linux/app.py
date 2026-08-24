@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import paths
@@ -15,6 +15,8 @@ from .clipboard_monitor import ClipboardMonitor
 from .global_shortcuts import GlobalShortcuts
 from .main_window import MainWindow
 from .paste_service import PasteService
+from .stack import ClipStack
+from .stack_window import StackWindow
 from .storage import StorageService
 
 RETENTION_DAYS = 30
@@ -45,6 +47,23 @@ def main() -> int:
     paste_service = PasteService(on_write=monitor.suppress_next_change)
     window = MainWindow(storage, paste_service)
 
+    clip_stack = ClipStack(storage=storage, paste_service=paste_service)
+    stack_window = StackWindow(clip_stack)
+
+    def on_captured(item):
+        log.info("Capturado clip #%s tipo=%s", item.id, item.kind)
+        if window.isVisible():
+            window.refresh()
+        if stack_window.is_collecting():
+            stack_window.add_capture(item)
+
+    monitor.captured.connect(on_captured)
+
+    # In-app convenience shortcut (Wayland has no reliable global-hotkey path
+    # yet, see MIGRATION_LINUX.md) -- fires while a Nexus window has focus.
+    for w in (window, stack_window):
+        QShortcut(QKeySequence("Ctrl+Shift+C"), w, activated=stack_window.show_and_focus)
+
     tray_icon_path = RESOURCES_DIR / "nexus-tray.png"
     tray = QSystemTrayIcon(QIcon(str(tray_icon_path)))
     tray.setToolTip("Nexus")
@@ -52,6 +71,8 @@ def main() -> int:
     menu = QMenu()
     open_action = menu.addAction("Abrir Nexus")
     open_action.triggered.connect(window.show_and_focus)
+    stack_action = menu.addAction("Nexus Stack")
+    stack_action.triggered.connect(stack_window.show_and_focus)
     menu.addSeparator()
     quit_action = menu.addAction("Salir")
     quit_action.triggered.connect(app.quit)
@@ -63,13 +84,6 @@ def main() -> int:
     )
     tray.show()
 
-    def on_captured(item):
-        log.info("Capturado clip #%s tipo=%s", item.id, item.kind)
-        if window.isVisible():
-            window.refresh()
-
-    monitor.captured.connect(on_captured)
-
     shortcuts = GlobalShortcuts()
     if shortcuts.register("toggle-main-panel", "Abrir panel principal de Nexus", "Meta+Shift+V"):
         log.info("Atajo global registrado vía kglobalaccel: Meta+Shift+V")
@@ -77,10 +91,7 @@ def main() -> int:
             lambda action_id: window.show_and_focus() if action_id == "toggle-main-panel" else None
         )
     else:
-        log.warning(
-            "kglobalaccel no disponible; el atajo global no quedó activo. "
-            "Abre Nexus desde la bandeja del sistema mientras se resuelve (ver MIGRATION_LINUX.md)."
-        )
+        log.warning("kglobalaccel no disponible; el atajo global no quedó activo.")
 
     retention_timer = QTimer()
     retention_timer.timeout.connect(lambda: log.info(

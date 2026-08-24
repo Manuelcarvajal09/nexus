@@ -1,6 +1,6 @@
 # Migración de Nexus a Linux (Erwin)
 
-Estado: 2026-08-23. Core funcional y verificado en vivo sobre Erwin (CachyOS, KDE Plasma 6, Wayland).
+Estado: 2026-08-24. Core funcional, probado por Manuel en Erwin real (CachyOS, KDE Plasma 6, Wayland). Nexus Stack con UI propia. Rediseño visual aplicado (tema "midnight teal", ver `styles.py`).
 
 ## Origen
 
@@ -48,7 +48,11 @@ Reverse-verificado con `busctl --user introspect org.kde.kglobalaccel /kglobalac
 - `QDBusInterface.call()` de PySide6 auto-serializa una lista de enteros Python como `av` (variant array) y un entero plano como `i`, no como `ai`/`u` que exige el método real — no hay forma limpia de forzar esos tipos con `.call()` genérico, así que se usa `busctl` (subprocess) para las dos llamadas tipadas.
 - Para conectar la señal `globalShortcutPressed`, `QDBusConnection.connect(..., receiver, "slot(Types)")` requiere el string envuelto con el helper `PySide6.QtCore.SLOT(...)` — un string crudo pierde el primer carácter (Qt lo interpreta como el prefijo de código de tipo del macro `SLOT()`/`SIGNAL()` de Qt clásico).
 
-Resultado verificado: `Meta+Shift+V` registrado y funcional contra el kglobalaccel real de Erwin.
+**Estado real tras prueba humana (2026-08-24): NO funciona.** Manuel probó `Meta+Shift+V` (la tecla Meta es la tecla Windows/⊞) y varias combinaciones más — ninguna abrió el panel. Investigación adicional:
+- El archivo `~/.config/kglobalshortcutsrc` sí queda con la entrada correcta (`toggle-main-panel=Meta+Shift+V,none,...`), o sea el *binding* se guarda bien.
+- Pero `busctl --user introspect org.kde.kglobalaccel /component/nexus_linux` falla con "No such object path", incluso *mientras* el proceso que acaba de registrarlo sigue vivo y conectado — probado con `busctl` (proceso de un solo uso, se desconecta al terminar) y también con una conexión D-Bus persistente propia vía `dbus-next` (librería Python pura, sin necesidad de headers de sistema) que se queda corriendo con un loop `asyncio` — mismo resultado en ambos casos. `allComponents` sí lista `/component/nexus_linux`, pero cualquier llamada directa a ese path individual falla. No se logró aislar la causa exacta en el tiempo disponible; podría ser una particularidad de esta versión de `kglobalaccel` en CachyOS.
+- **No bloqueante**: se comprobó que el ícono de bandeja SÍ funciona (confirmado por Manuel, prueba manual 1) y es la vía de apertura confiable. Se agregó además un atajo local `Ctrl+Shift+C` (solo funciona con una ventana de Nexus ya enfocada, no es un atajo global de sistema) para saltar directo a Nexus Stack.
+- **Alternativa recomendada si Manuel quiere un atajo de teclado real**: usar el editor nativo de KDE (Ajustes del Sistema → Atajos → Atajos personalizados) para crear un atajo que ejecute un comando — esa vía sí es 100% confiable porque pasa por la UI real de KDE en vez de la API D-Bus de bajo nivel. Pendiente de implementar si lo pide.
 
 ## Dependencias instaladas en Erwin
 
@@ -59,32 +63,23 @@ Todo sin `sudo` (ver Fase 12 del encargo — se evitó bloquear la migración):
 
 Nada quedó pendiente de sudo.
 
-## Estado funcional verificado en vivo
+## Estado funcional verificado (código + prueba humana real de Manuel, 2026-08-24)
 
-- ✅ Arranca sin crash, se mantiene estable (CPU/mem bajos, probado 35s+ corriendo).
-- ✅ Captura de texto en tiempo real (`wl-copy` externo → aparece en `nexus.sqlite` en <2s).
-- ✅ Captura de imágenes (PNG vía `wl-copy -t image/png` → capturado con `kind=image`).
-- ✅ Escritura al portapapeles (`PasteService.write_to_clipboard` → verificado con `wl-paste`).
-- ✅ `ydotool key` (paste sintético) ejecuta sin error.
-- ✅ Atajo global `Meta+Shift+V` registrado contra kglobalaccel real.
-- ✅ Persistencia SQLite en `~/.local/share/nexus/nexus.sqlite` (ruta XDG).
-- ✅ Autostart instalado (`~/.config/autostart/nexus-linux.desktop`).
-- ✅ Launcher instalado (`~/.local/share/applications/nexus-linux.desktop`).
-
-## Pendiente / no verificado aún (requiere interacción humana real)
-
-- Paste sintético (`ydotool`) pegando de verdad dentro de una app enfocada (Konsole, Dolphin, navegador) — el comando se ejecuta sin error pero nadie ha confirmado visualmente el resultado.
-- Ventana principal (`MainWindow`) abierta y usada con mouse/teclado real — clic en un elemento, búsqueda, menú contextual (anclar/eliminar).
-- Icono de bandeja visible y funcional en el panel de KDE (el proceso registra un `QSystemTrayIcon`, pero no se confirmó visualmente que aparezca en el system tray de Plasma).
-- Atajo `Meta+Shift+V` presionado de verdad por un humano (solo se verificó que el registro D-Bus fue aceptado, no que dispare el callback al presionarlo).
-- Lanzador desde el menú de aplicaciones de KDE (¿aparece "Nexus" al buscar en el launcher?).
-- **Nexus Stack no está cableado a la UI todavía.** `stack.py` existe y replica la lógica FIFO/LIFO del original, pero no hay atajo ni ventana que lo exponga — pendiente de una próxima iteración.
-- Purga de retención (30 días) — lógica implementada (`purge_older_than`), corre cada 6h, no se ha probado con datos viejos reales.
+- ✅ Arranca sin crash, estable, sobrevive reinicios (autostart confirmado: el log muestra arranques automáticos en sesiones nuevas).
+- ✅ Captura de texto/imagen en tiempo real.
+- ✅ Escritura al portapapeles + historial persistente — **confirmado por Manuel** (prueba manual 1: copiar "uno"/"dos", reabrir Nexus, ambos aparecen).
+- ✅ Paste real (`ydotool`) dentro de una app enfocada — **confirmado por Manuel** (prueba manual 2: pegar funciona).
+- ✅ Ícono de bandeja + lanzador en el menú de aplicaciones de KDE — **confirmado por Manuel** (prueba manual 4). Verificado también por D-Bus: el tray expone correctamente `org.kde.StatusNotifierItem` con `Activate` funcional.
+- ✅ Nexus Stack: lógica FIFO/LIFO + ventana propia (`StackWindow`), abre desde el menú de la bandeja ("Nexus Stack") o `Ctrl+Shift+C` con Nexus enfocado. Recolecta capturas mientras está abierta, botón "Pegar siguiente", clic derecho para eliminar, toggle FIFO/LIFO.
+- ✅ Rediseño visual: tema oscuro "midnight teal" (adaptado de `Material3Theme.swift` del original) vía `styles.py` — fondo azul-marino, cards redondeadas, acento cian, tipografía consistente. Verificado visualmente con captura de pantalla de la ventana real.
+- ❌ Atajo global `Meta+Shift+V` — **confirmado roto por Manuel** (prueba manual 3). Ver hallazgo #3 arriba para el detalle de la investigación.
+- ⏳ Purga de retención (30 días) — implementada, corre cada 6h, no probada aún con datos viejos reales (no ha pasado suficiente tiempo).
 
 ## Seguridad / datos
 
 - El historial de clips de macOS (`Nexus-original/data`, 182M) **no se transfirió** a Erwin — es información potencialmente sensible (Fase 10/11 del encargo). Erwin arranca con una base de datos vacía y construye su propio historial desde cero.
 - Ningún contenido de portapapeles se envió a servicios externos ni se procesó con IA en este trabajo — solo código y metadatos de longitud/tipo se usaron para depuración (ej. `length(image_data)`), nunca el contenido en texto plano de nada sensible.
+- **Incidente 2026-08-24**: para verificar visualmente el rediseño se tomaron capturas de pantalla remotas (`spectacle`) de "la ventana activa" en Erwin. Dos de esas capturas expusieron sin querer contenido no relacionado con Nexus (historial real de Nexus con lo que parecía un token de API, y una ventana de Warp con otra sesión de IA con datos de negocio). Ambas capturas se borraron de inmediato al detectarlo, no se compartieron ni se guardaron. Lección: no volver a usar captura de "ventana activa" de todo el escritorio para verificar UI — si se necesita de nuevo, usar datos de prueba ficticios y confirmar explícitamente qué ventana quedó activa antes de capturar.
 
 ## Rollback
 

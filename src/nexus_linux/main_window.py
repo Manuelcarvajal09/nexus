@@ -18,8 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import styles
 from .paste_service import PasteService
 from .storage import ClipItem, StorageService
+
+KIND_ICONS = {"text": "📝", "url": "🔗", "image": "🖼", "file": "📄"}
 
 
 class MainWindow(QWidget):
@@ -29,31 +32,41 @@ class MainWindow(QWidget):
         self._paste = paste_service
 
         self.setWindowTitle("Nexus")
-        self.resize(420, 560)
+        self.resize(420, 580)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
-        layout = QVBoxLayout(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
+
+        header = QHBoxLayout()
+        title = QLabel("Nexus")
+        title.setObjectName("title")
+        header.addWidget(title)
+        header.addStretch()
+        self._count_badge = QLabel("0")
+        self._count_badge.setObjectName("badge")
+        header.addWidget(self._count_badge)
+        root.addLayout(header)
 
         self._search = QLineEdit()
-        self._search.setPlaceholderText("Buscar…")
+        self._search.setPlaceholderText("Buscar en el historial…")
         self._search.textChanged.connect(self.refresh)
-        layout.addWidget(self._search)
+        root.addWidget(self._search)
 
         self._list = QListWidget()
         self._list.itemActivated.connect(self._on_item_activated)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
-        layout.addWidget(self._list)
+        root.addWidget(self._list, stretch=1)
 
-        footer = QHBoxLayout()
-        self._count_label = QLabel()
-        footer.addWidget(self._count_label)
-        footer.addStretch()
-        clear_search_btn = QPushButton("Limpiar búsqueda")
-        clear_search_btn.clicked.connect(lambda: self._search.setText(""))
-        footer.addWidget(clear_search_btn)
-        layout.addLayout(footer)
+        self._empty_label = QLabel("Tu historial está vacío. Copia algo para empezar.")
+        self._empty_label.setObjectName("emptyState")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_label.setWordWrap(True)
+        root.addWidget(self._empty_label)
 
+        self.setStyleSheet(styles.QSS)
         self.refresh()
 
     def refresh(self) -> None:
@@ -61,7 +74,9 @@ class MainWindow(QWidget):
         items = self._storage.recent(limit=200, query=query)
         self._list.clear()
         for item in items:
-            label = ("📌 " if item.pinned else "") + item.preview()
+            icon = KIND_ICONS.get(item.kind, "")
+            pin = "📌 " if item.pinned else ""
+            label = f"{pin}{icon}  {item.preview()}"
             list_item = QListWidgetItem(label)
             list_item.setData(Qt.ItemDataRole.UserRole, item.id)
             if item.kind == "image" and item.image_data:
@@ -69,7 +84,10 @@ class MainWindow(QWidget):
                 image.loadFromData(item.image_data)
                 list_item.setIcon(QPixmap.fromImage(image).scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio))
             self._list.addItem(list_item)
-        self._count_label.setText(f"{len(items)} elementos")
+
+        self._count_badge.setText(str(len(items)))
+        self._empty_label.setVisible(len(items) == 0 and not query)
+        self._list.setVisible(not (len(items) == 0 and not query))
 
     def _selected_item(self) -> ClipItem | None:
         current = self._list.currentItem()
