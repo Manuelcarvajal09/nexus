@@ -120,10 +120,22 @@ Ver `PARITY_MAC_LINUX.md` para el detalle completo (por qué el monitor global d
 - **Bug de condición de carrera encontrado y corregido**: `wl-copy` tarda un instante en registrarse como dueño del portapapeles vía su proceso en segundo plano; llamarlo dos veces seguidas sin esperar (exactamente lo que hace `paste_next_and_advance`) podía dejar el portapapeles con contenido viejo. `PasteService.write_to_clipboard` ahora verifica con `wl-paste` (reintentando ~180ms máx) que el contenido realmente cambió antes de continuar.
 - **Hallazgo relacionado, no resuelto en código**: Klipper (gestor de portapapeles nativo de KDE) está activo en Erwin y puede competir por la propiedad del portapapeles Wayland. Ver instrucciones de desactivación en `PARITY_MAC_LINUX.md`.
 
+### La causa real: faltaba el flag `SetPresent` en `setShortcut`
+
+Tras reportar que ni siquiera en el escritorio (sin ninguna app interceptando) funcionaban los atajos, se investigó más a fondo con una prueba sistemática: registrar el mismo atajo de prueba (`Ctrl+Shift+F9`, garantizado sin conflicto) variando el último parámetro (`flags`) de `setShortcut` — `0, 1, 2, 4` — y verificar con un listener de la señal `globalShortcutPressed` más una pulsación real vía `ydotool` cuál realmente disparaba.
+
+**Resultado**: solo `flags=2` (`SetPresent`) activa el atajo para despacho real. `flags=0` — lo que usaban todos los intentos anteriores, incluida la "corrección" de la sesión pasada — escribe la combinación en `kglobalshortcutsrc` y el componente la reporta correctamente vía `allShortcutInfos`, pero KWin nunca la enruta ante una tecla real: es un "default" completamente inerte. Esta era la causa raíz de verdad, no la corrupción de nombre de componente que se diagnosticó antes (esa corrupción era real y también se corrigió, pero no era lo que bloqueaba el disparo).
+
+Con el fix (`global_shortcuts.py` ahora usa `flags=2`), **verificado en vivo**: `ydotool` simulando `Ctrl+Shift+V` y `Ctrl+Shift+C` genera en el log de Nexus `Atajo global disparado: toggle-main-panel` / `toggle-stack` de forma consistente y repetible.
+
+### Limpieza de residuos de depuración
+
+Durante esta investigación se crearon varios componentes de prueba (`nexus_probe_test`, `nexus_probe2`, `nexus_flagtest_*`, `nexus_final_test`) y quedó un componente viejo y roto (`nexus_linux`, previo al renombre a `nexus_linux_app`). Se intentaron limpiar de `~/.config/kglobalshortcutsrc`, pero kglobalaccel (que corre embebido en el propio proceso `kwin_wayland`, no como demonio aparte — reiniciarlo reiniciaría toda la sesión gráfica, así que no se hizo) periódicamente vuelve a escribir su estado en memoria sobre el archivo, resucitando las entradas. **Esto es cosmético, no funcional**: como se confirmó arriba, una entrada con `flags=0` no interfiere con el despacho real de otro componente, así que estos residuos no afectan a Nexus. Si quieres una lista más limpia en Ajustes del Sistema → Atajos, cada uno se puede eliminar manualmente ahí; no es necesario para que Nexus funcione.
+
 ### Verificado en vivo esta sesión
 
-- ✅ Registro de ambos atajos globales, confirmado con `busctl` contra el kglobalaccel real (no solo "no dio error" — se confirmó que el componente responde y reporta los bindings correctos).
-- ✅ `ydotool` SÍ puede disparar atajos globales reales en este sistema (prueba de control con `Ctrl+Alt+Space`).
+- ✅ Registro de ambos atajos globales con `flags=2`, confirmado disparo real end-to-end vía `ydotool` + log de la app (no solo "sin error" — se vio literalmente `Atajo global disparado: toggle-main-panel/toggle-stack` en el log tras cada pulsación simulada).
+- ✅ `ydotool` puede disparar atajos globales reales en este sistema (prueba de control con `Ctrl+Alt+Space`, y ahora también con los propios atajos de Nexus).
 - ✅ Recolección del Stack con dedup: 3 copias (A, B, B duplicado, C) → A, B, C en el stack, duplicado correctamente ignorado.
 - ✅ Ciclo completo `paste_next_and_advance` × 3: consume en orden FIFO correcto, arma el siguiente cada vez, cierra la ventana sola al vaciarse.
-- ⏳ **Pendiente de tu confirmación física**: presionar `Ctrl+Shift+C`/`Ctrl+Shift+V` de verdad en el escritorio (fuera de Warp/Konsole mientras no les cambies el atajo) para confirmar que abren Nexus. El registro está probado correcto; lo único no verificable por SSH es la pulsación física real y si Warp/Konsole siguen interceptándola tras el cambio que hagas.
+- ⏳ **Pendiente de tu confirmación física**: aunque el disparo del atajo ya está probado extremo a extremo con teclas simuladas, falta que confirmes con una pulsación física real, y que la ventana quede al frente con foco (una activación por atajo real de teclado debería tener más legitimidad ante KWin para robar foco que mi prueba sintética, pero no se verificó visualmente todavía).

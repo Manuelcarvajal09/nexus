@@ -96,7 +96,16 @@ class GlobalShortcuts(QObject):
         reply = await self._bus.call(Message(
             destination="org.kde.kglobalaccel", path="/kglobalaccel",
             interface="org.kde.KGlobalAccel", member="setShortcut",
-            signature="asaiu", body=[action_tuple, [key_int], 0],
+            # flags=2 (SetPresent) -- verified live on Erwin (2026-08-24) with a
+            # flag sweep (0, 1, 2, 4) + real ydotool keypress + signal listener:
+            # only flag=2 actually activates the binding for real dispatch.
+            # flags=0 (what every earlier attempt used) writes the key sequence
+            # to kglobalshortcutsrc and the component reports it via
+            # allShortcutInfos, but KWin never routes a real key event to it --
+            # a fully silent, inert "default". This -- not the component-name
+            # corruption from the previous debugging round -- was the actual
+            # root cause of shortcuts never firing.
+            signature="asaiu", body=[action_tuple, [key_int], 2],
         ))
         if reply.message_type == MessageType.ERROR:
             log.warning("setShortcut falló para %s: %s", action_id, reply.body)

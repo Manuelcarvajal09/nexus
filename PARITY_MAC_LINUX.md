@@ -24,8 +24,8 @@ Estados: `OK` (paridad real) · `PARCIAL` (existe pero con diferencias) · `FALT
 | Nexus Stack: vaciar todo el stack | Implícito (cerrar = perder sesión) | Sí (botón explícito "Vaciar Stack") | OK | |
 | Nexus Stack: se cierra solo al vaciarse | Sí | Sí | OK | |
 | Nexus Stack: aviso si falta permiso del sistema | Sí (banner de Accesibilidad) | No | FALTA | No crítico: Linux no tiene un permiso equivalente que otorgar |
-| Shortcut global Stack | ⇧⌘C | Ctrl+Shift+C | OK (código) / PARCIAL (uso real) | Registro D-Bus 100% verificado y funcional; en la práctica Warp puede interceptarlo localmente si tiene el foco — ver `MIGRATION_LINUX.md` |
-| Shortcut global Historial | ⇧⌘V | Ctrl+Shift+V | OK (código) / PARCIAL (uso real) | Igual que arriba |
+| Shortcut global Stack | ⇧⌘C | Ctrl+Shift+C | OK | Causa raíz real encontrada (faltaba `flags=2`/`SetPresent` en `setShortcut`) y corregida; disparo real confirmado con `ydotool`. Sigue pendiente que apps con su propio atajo local (Warp, Edge) lo intercepten si tienen el foco — ver `MIGRATION_LINUX.md` |
+| Shortcut global Historial | ⇧⌘V | Ctrl+Shift+V | OK | Igual que arriba |
 | Tray / menu bar icon | Sí (`NSStatusItem`) | Sí (`QSystemTrayIcon`) | OK | Confirmado funcionando por Manuel |
 | Ventana: reutilizar instancia existente | Sí | Sí | OK | Un solo proceso, D-Bus además evita duplicados |
 | Ventana: al frente + foco al abrir | Sí | Parcial | PARCIAL | `show()+raise()+activateWindow()` funciona cuando se dispara desde un atajo real (evento de teclado genuino); una activación puramente programática (ej. D-Bus sin tecla real) puede quedar sujeta a la prevención de robo de foco de KWin |
