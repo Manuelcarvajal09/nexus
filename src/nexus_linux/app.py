@@ -41,8 +41,8 @@ def main() -> int:
     storage = StorageService()
     log.info("Storage abierto en %s", paths.DB_PATH)
 
-    paste_service = PasteService()
     monitor = ClipboardMonitor(storage)
+    paste_service = PasteService(on_write=monitor.suppress_next_change)
     window = MainWindow(storage, paste_service)
 
     tray_icon_path = RESOURCES_DIR / "nexus-tray.png"

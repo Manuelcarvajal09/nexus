@@ -1,20 +1,48 @@
 """Registers global shortcuts via KDE's kglobalaccel over D-Bus.
 
-This is the correct mechanism on Plasma/Wayland: raw X11 key grabs
-(what most non-KDE-aware libraries fall back to) don't see key events on a
-Wayland session at all. kglobalaccel is a system service every KDE session
-runs; apps register named actions and default key sequences with it, and it
-dispatches back over D-Bus when the shortcut fires -- works identically under
-X11 and Wayland.
+This is the correct mechanism on Plasma/Wayland: raw X11 key grabs (what most
+non-KDE-aware libraries fall back to) never see key events on a Wayland
+session. kglobalaccel is a system service every KDE session runs; apps
+register named actions with it and it dispatches back over D-Bus when the
+shortcut fires -- identical under X11 and Wayland.
 
-Falls back to logging (shortcut inactive, documented in MIGRATION_LINUX.md)
-if kglobalaccel isn't reachable, e.g. running outside a Plasma session.
+The exact call sequence below was reverse-verified against the live service
+on Erwin with `busctl --user introspect org.kde.kglobalaccel /kglobalaccel`
+and `/component/<id>` (2026-08-23) -- see MIGRATION_LINUX.md. Three things a
+naive implementation gets wrong:
+  1. Component ids become D-Bus object path segments, which reject '-'; we
+     use '_' only.
+  2. setShortcut lives on /kglobalaccel itself (signature `as ai u -> ai`,
+     taking Qt key ints from QKeySequence), not a "setShortcut" method on
+     the per-component object -- that object only exposes
+     globalShortcutPressed/Released/Repeated and introspection helpers.
+  3. QDBusInterface.call() auto-marshals a Python int list as `av`
+     (QVariant array) and a plain int as `i`, not the `ai`/`u` this method
+     requires -- PySide6 gives no clean way to force those types on a
+     generic .call(), so we shell out to `busctl` (already proven against
+     the live service) for the two typed calls instead of fighting the
+     marshaller.
 """
 
-from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusReply
+import logging
+import subprocess
 
-COMPONENT = "nexus-linux"
+from PySide6.QtCore import QObject, Signal, Slot, SLOT
+from PySide6.QtDBus import QDBusConnection, QDBusInterface
+from PySide6.QtGui import QKeySequence
+
+COMPONENT = "nexus_linux"
+COMPONENT_FRIENDLY = "Nexus Linux"
+
+log = logging.getLogger("nexus.shortcuts")
+
+
+def _busctl_call(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["busctl", "--user", "call", "org.kde.kglobalaccel", "/kglobalaccel",
+         "org.kde.KGlobalAccel", *args],
+        capture_output=True, text=True, timeout=5,
+    )
 
 
 class GlobalShortcuts(QObject):
@@ -24,47 +52,55 @@ class GlobalShortcuts(QObject):
         super().__init__(parent)
         self._bus = QDBusConnection.sessionBus()
         self._available = self._bus.isConnected()
-        self._registered: dict[str, str] = {}
+        if self._available:
+            probe = QDBusInterface(
+                "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", self._bus
+            )
+            self._available = probe.isValid()
 
     def register(self, action_id: str, display_name: str, key_sequence: str) -> bool:
-        """key_sequence e.g. 'Ctrl+Shift+C'."""
+        """key_sequence e.g. 'Meta+Shift+V'. Returns True if the shortcut is
+        now live (registered AND bound to a key)."""
         if not self._available:
             return False
 
-        kglobalaccel = QDBusInterface(
-            "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", self._bus
-        )
-        if not kglobalaccel.isValid():
-            self._available = False
+        seq = QKeySequence(key_sequence)
+        if seq.isEmpty():
+            log.warning("Secuencia de teclas inválida: %s", key_sequence)
+            return False
+        key_ints = [str(seq[i].toCombined()) for i in range(seq.count())]
+
+        reply = _busctl_call("doRegister", "as", "4", COMPONENT, action_id,
+                              COMPONENT_FRIENDLY, display_name)
+        if reply.returncode != 0:
+            log.warning("doRegister falló: %s", reply.stderr.strip())
             return False
 
-        action_path_components = [COMPONENT, action_id, "Nexus Linux", display_name]
-        reply = kglobalaccel.call("doRegister", action_path_components)
-        QDBusReply(reply)  # kglobalaccel auto-registers on first setShortcut call in practice
-
-        object_path = f"/component/{COMPONENT}"
-        component_iface = QDBusInterface(
-            "org.kde.kglobalaccel", object_path, "org.kde.kglobalaccel.Component", self._bus
+        set_reply = _busctl_call(
+            "setShortcut", "asaiu", "4", COMPONENT, action_id, COMPONENT_FRIENDLY, display_name,
+            str(len(key_ints)), *key_ints, "0",
         )
-        if component_iface.isValid():
-            component_iface.call(
-                "setShortcut", action_path_components, [key_sequence], 1  # SetPresentational
-            )
+        if set_reply.returncode != 0:
+            log.warning("setShortcut falló: %s", set_reply.stderr.strip())
+            return False
 
-        signal_path = f"/component/{COMPONENT}"
-        self._bus.connect(
+        component_path = f"/component/{COMPONENT}"
+        connected = self._bus.connect(
             "org.kde.kglobalaccel",
-            signal_path,
+            component_path,
             "org.kde.kglobalaccel.Component",
             "globalShortcutPressed",
             self,
-            "_on_shortcut_pressed(QString,QString,qlonglong)",
+            SLOT("on_shortcut_pressed(QString,QString,qlonglong)"),
         )
-        self._registered[action_id] = key_sequence
+        if not connected:
+            log.warning("No se pudo conectar a globalShortcutPressed en %s", component_path)
+            return False
+
         return True
 
     @Slot(str, str, "qlonglong")
-    def _on_shortcut_pressed(self, component: str, action_id: str, timestamp) -> None:
+    def on_shortcut_pressed(self, component: str, action_id: str, timestamp) -> None:
         self.triggered.emit(action_id)
 
     def is_available(self) -> bool:
