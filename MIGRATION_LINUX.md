@@ -87,3 +87,43 @@ Nada quedó pendiente de sudo.
 ## Rollback
 
 Ver `uninstall.sh` — elimina el launcher, el autostart y el venv. **Nunca** toca `~/.local/share/nexus` (tu historial) salvo que pases `--purge-data` explícitamente. El código fuente en `~/Projects/Nexus-linux` tampoco se toca; para quitarlo del todo, `rm -rf ~/Projects/Nexus-linux` en Erwin.
+
+## 2026-08-24 — Sesión de paridad funcional: atajos globales, Stack, terminales
+
+### Atajos globales: causa raíz encontrada y arreglada de verdad
+
+La sesión anterior dejó los atajos globales sin resolver. Esta vez se aisló la causa raíz real observando tráfico D-Bus en vivo (`busctl --user monitor org.kde.kglobalaccel`) mientras Nexus arrancaba:
+
+- `doRegister` llegaba desde la conexión `:1.416`, `setShortcut` desde `:1.417` — **dos conexiones D-Bus distintas**, ambas cerradas milisegundos después (cada una era un proceso `busctl` de un solo uso). kglobalaccel ata la vida del objeto del componente a la conexión que lo registró; al cerrarse, el atajo deja de disparar aunque la config quede escrita en `kglobalshortcutsrc`.
+- **Fix**: se reescribió `global_shortcuts.py` para usar una conexión D-Bus persistente (librería `dbus_next`, pura Python, con tipado explícito de argumentos D-Bus — `PySide6.QtDBus` no permite enviar `ai`/`u` correctamente desde Python) que vive mientras la app corre, integrada al loop de Qt vía `qasync` (ver `app.py`).
+- Al probar el fix, el componente `nexus_linux` (nombre reciclado de sesiones de depuración anteriores) **seguía inalcanzable** incluso con la conexión persistente viva. Prueba de control: un componente con nombre nuevo (`nexus_probe_test`), registrado exactamente igual, funcionó al instante. Conclusión: el nombre `nexus_linux` tenía estado corrupto acumulado (varios crashes/reconexiones de sesiones previas). **Se renombró el componente a `nexus_linux_app`** para partir limpio, en vez de pelear con el estado interno de kglobalaccel.
+- Verificado con `busctl --user call .../component/nexus_linux_app ... allShortcutInfos`: ambos atajos (`Ctrl+Shift+C`→Stack, `Ctrl+Shift+V`→Historial) quedan correctamente registrados y kglobalaccel los reporta como "no disponibles" para nadie más (es decir, reservados por Nexus).
+
+### El registro funciona; el disparo real depende de qué app tiene el foco
+
+Prueba de control con `ydotool`: simular `Ctrl+Alt+Space` (atajo real de tu asistente ERWIN, ya verificado por ti físicamente) SÍ generó la señal `globalShortcutPressed` de kglobalaccel — confirma que `ydotool` puede disparar atajos globales reales en este sistema. La misma prueba con `Ctrl+Shift+C`/`Ctrl+Shift+V` **no generó ningún tráfico hacia kglobalaccel en absoluto** — ni siquiera llegó a evaluarse como candidato a atajo global.
+
+Conclusión: **Warp (o la app que tenga el foco) está consumiendo esas combinaciones localmente antes de que el compositor las ofrezca como atajo global** — exactamente el escenario que describiste. Esto no es un bug de Nexus ni de kglobalaccel; es el comportamiento esperado de cualquier terminal que define Ctrl+Shift+C/V como sus propios atajos de Copiar/Pegar. La solución es la que pediste: reasignar esos atajos en las terminales (ver abajo).
+
+### Terminales: Warp y Konsole
+
+- **Warp**: no se encontró ningún archivo de configuración de teclado editable de forma segura (`~/.config/warp-terminal/settings.toml` y `user_preferences.json` no tienen sección de keybindings; su estado vive parcialmente en `~/.local/state/warp-terminal/warp.sqlite`, sin tabla de atajos). No hay una vía documentada/segura para automatizar este cambio sin arriesgar corromper su configuración. **Requiere que lo cambies tú desde Warp → Settings → Keyboard Shortcuts** (ver instrucciones en la respuesta final).
+- **Konsole**: nunca ha sido personalizado en esta cuenta (no existe `~/.local/share/kxmlgui5/konsole/`, ni sección `[Shortcuts]` en `~/.config/konsolerc`). Los atajos de copiar/pegar del **contenido de la terminal** (distintos de los atajos del menú de la ventana) pertenecen a la parte KPart de la sesión, no expuesta de forma introspectable por D-Bus de forma confiable. Adivinar el nombre interno de la acción y escribirlo a mano arriesgaba corromper la config (instrucción explícita tuya de no hacerlo) — **mismo criterio: requiere que lo cambies tú desde Konsole → Configurar Konsole → Atajos de teclado**.
+
+### Nexus Stack: consumo secuencial
+
+Ver `PARITY_MAC_LINUX.md` para el detalle completo (por qué el monitor global de teclado de macOS no tiene equivalente seguro en Wayland, y la solución práctica implementada: `Ctrl+Shift+C` repetido pega-y-avanza cuando el Stack tiene items). Cambios de código en esta sesión:
+
+- `ClipStack.add()` ahora deduplica por `content_hash` **dentro de la misma sesión de recolección**, igual que `collectLatestCopy()` en `PasteStack.swift` — y arma automáticamente el primer item en el portapapeles al agregarlo (antes había que pulsar "Pegar siguiente" incluso para el primero).
+- Nuevo `ClipStack.paste_next_and_advance()`: arma → pega sintéticamente (`ydotool`) → consume → arma el siguiente, todo en una llamada.
+- `StackWindow`: botón "Eliminar del Stack" ahora visible (antes solo en clic derecho), "Vaciar Stack" explícito, la ventana se cierra sola al vaciarse (igual que `consumeAfterPaste()` → `close()` en el original).
+- **Bug de condición de carrera encontrado y corregido**: `wl-copy` tarda un instante en registrarse como dueño del portapapeles vía su proceso en segundo plano; llamarlo dos veces seguidas sin esperar (exactamente lo que hace `paste_next_and_advance`) podía dejar el portapapeles con contenido viejo. `PasteService.write_to_clipboard` ahora verifica con `wl-paste` (reintentando ~180ms máx) que el contenido realmente cambió antes de continuar.
+- **Hallazgo relacionado, no resuelto en código**: Klipper (gestor de portapapeles nativo de KDE) está activo en Erwin y puede competir por la propiedad del portapapeles Wayland. Ver instrucciones de desactivación en `PARITY_MAC_LINUX.md`.
+
+### Verificado en vivo esta sesión
+
+- ✅ Registro de ambos atajos globales, confirmado con `busctl` contra el kglobalaccel real (no solo "no dio error" — se confirmó que el componente responde y reporta los bindings correctos).
+- ✅ `ydotool` SÍ puede disparar atajos globales reales en este sistema (prueba de control con `Ctrl+Alt+Space`).
+- ✅ Recolección del Stack con dedup: 3 copias (A, B, B duplicado, C) → A, B, C en el stack, duplicado correctamente ignorado.
+- ✅ Ciclo completo `paste_next_and_advance` × 3: consume en orden FIFO correcto, arma el siguiente cada vez, cierra la ventana sola al vaciarse.
+- ⏳ **Pendiente de tu confirmación física**: presionar `Ctrl+Shift+C`/`Ctrl+Shift+V` de verdad en el escritorio (fuera de Warp/Konsole mientras no les cambies el atajo) para confirmar que abren Nexus. El registro está probado correcto; lo único no verificable por SSH es la pulsación física real y si Warp/Konsole siguen interceptándola tras el cambio que hagas.

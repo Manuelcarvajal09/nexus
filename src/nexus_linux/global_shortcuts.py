@@ -1,48 +1,52 @@
-"""Registers global shortcuts via KDE's kglobalaccel over D-Bus.
+"""Registers global shortcuts via KDE's kglobalaccel over D-Bus, using a
+connection that stays open for the app's entire lifetime.
 
-This is the correct mechanism on Plasma/Wayland: raw X11 key grabs (what most
-non-KDE-aware libraries fall back to) never see key events on a Wayland
-session. kglobalaccel is a system service every KDE session runs; apps
-register named actions with it and it dispatches back over D-Bus when the
-shortcut fires -- identical under X11 and Wayland.
+Root cause of the earlier broken implementation (see MIGRATION_LINUX.md,
+hallazgo #3): doRegister/setShortcut were each sent through a fresh `busctl`
+subprocess that disconnects the instant its single call returns. Watching
+live D-Bus traffic with `busctl --user monitor org.kde.kglobalaccel` while
+Nexus started proved it: doRegister came from unique name :1.416, setShortcut
+from :1.417 -- two different connections, both gone within milliseconds.
+kglobalaccel ties a component's live object (and its ability to actually
+fire) to the connection that registered it; once that connection drops, the
+binding stops working even though the key sequence stays written to
+~/.config/kglobalshortcutsrc.
 
-The exact call sequence below was reverse-verified against the live service
-on Erwin with `busctl --user introspect org.kde.kglobalaccel /kglobalaccel`
-and `/component/<id>` (2026-08-23) -- see MIGRATION_LINUX.md. Three things a
-naive implementation gets wrong:
-  1. Component ids become D-Bus object path segments, which reject '-'; we
-     use '_' only.
-  2. setShortcut lives on /kglobalaccel itself (signature `as ai u -> ai`,
-     taking Qt key ints from QKeySequence), not a "setShortcut" method on
-     the per-component object -- that object only exposes
-     globalShortcutPressed/Released/Repeated and introspection helpers.
-  3. QDBusInterface.call() auto-marshals a Python int list as `av`
-     (QVariant array) and a plain int as `i`, not the `ai`/`u` this method
-     requires -- PySide6 gives no clean way to force those types on a
-     generic .call(), so we shell out to `busctl` (already proven against
-     the live service) for the two typed calls instead of fighting the
-     marshaller.
-"""
+Fix: use dbus_next (pure-Python, explicit D-Bus type signatures -- PySide6's
+own QtDBus module can't reliably send 'ai'/'u' typed arguments from Python,
+see the same file in git history) over a single asyncio connection that
+lives as long as the Qt app does, bridged into the Qt event loop via qasync
+(see app.py). registration and signal reception happen on that one
+connection, exactly like KGlobalAccel::self() does internally in a C++ KDE
+app.
+
+Confirmed live on Erwin (2026-08-24) with `busctl --user monitor` plus a
+side-by-side test: a *brand new* component id registered this same way was
+immediately reachable via `busctl call .../component/<id> ... allShortcutInfos`,
+while the old id "nexus_linux" kept returning "No such object path" even
+through this fixed code path -- it had accumulated corrupted state from many
+earlier broken registration attempts (crashes, disconnects, re-registrations)
+across debugging sessions. Renamed the component to "nexus_linux_app" to
+start clean rather than fight kglobalaccel's internal state for the old id."""
 
 import logging
-import subprocess
 
-from PySide6.QtCore import QObject, Signal, Slot, SLOT
-from PySide6.QtDBus import QDBusConnection, QDBusInterface
+from dbus_next import Message, MessageType
+from dbus_next.aio import MessageBus
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QKeySequence
 
-COMPONENT = "nexus_linux"
+COMPONENT = "nexus_linux_app"
 COMPONENT_FRIENDLY = "Nexus Linux"
 
 log = logging.getLogger("nexus.shortcuts")
 
 
-def _busctl_call(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["busctl", "--user", "call", "org.kde.kglobalaccel", "/kglobalaccel",
-         "org.kde.KGlobalAccel", *args],
-        capture_output=True, text=True, timeout=5,
-    )
+def _key_to_int(key_sequence: str) -> int | None:
+    seq = QKeySequence(key_sequence)
+    if seq.isEmpty():
+        return None
+    return seq[0].toCombined()
 
 
 class GlobalShortcuts(QObject):
@@ -50,58 +54,61 @@ class GlobalShortcuts(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._bus = QDBusConnection.sessionBus()
-        self._available = self._bus.isConnected()
-        if self._available:
-            probe = QDBusInterface(
-                "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", self._bus
-            )
-            self._available = probe.isValid()
+        self._bus: MessageBus | None = None
+        self._registered_actions: dict[str, str] = {}  # action_id -> display_name
 
-    def register(self, action_id: str, display_name: str, key_sequence: str) -> bool:
-        """key_sequence e.g. 'Meta+Shift+V'. Returns True if the shortcut is
-        now live (registered AND bound to a key)."""
-        if not self._available:
+    async def connect_bus(self) -> bool:
+        try:
+            self._bus = await MessageBus().connect()
+        except Exception as exc:  # dbus_next raises plain Exception subclasses on connect failure
+            log.warning("No se pudo conectar al bus de sesión: %s", exc)
             return False
 
-        seq = QKeySequence(key_sequence)
-        if seq.isEmpty():
-            log.warning("Secuencia de teclas inválida: %s", key_sequence)
-            return False
-        key_ints = [str(seq[i].toCombined()) for i in range(seq.count())]
-
-        reply = _busctl_call("doRegister", "as", "4", COMPONENT, action_id,
-                              COMPONENT_FRIENDLY, display_name)
-        if reply.returncode != 0:
-            log.warning("doRegister falló: %s", reply.stderr.strip())
-            return False
-
-        set_reply = _busctl_call(
-            "setShortcut", "asaiu", "4", COMPONENT, action_id, COMPONENT_FRIENDLY, display_name,
-            str(len(key_ints)), *key_ints, "0",
-        )
-        if set_reply.returncode != 0:
-            log.warning("setShortcut falló: %s", set_reply.stderr.strip())
-            return False
-
-        component_path = f"/component/{COMPONENT}"
-        connected = self._bus.connect(
-            "org.kde.kglobalaccel",
-            component_path,
-            "org.kde.kglobalaccel.Component",
-            "globalShortcutPressed",
-            self,
-            SLOT("on_shortcut_pressed(QString,QString,qlonglong)"),
-        )
-        if not connected:
-            log.warning("No se pudo conectar a globalShortcutPressed en %s", component_path)
-            return False
-
+        await self._bus.call(Message(
+            destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus", member="AddMatch", signature="s",
+            body=[f"type='signal',interface='org.kde.kglobalaccel.Component',"
+                  f"member='globalShortcutPressed',path='/component/{COMPONENT}'"],
+        ))
+        self._bus.add_message_handler(self._on_message)
         return True
 
-    @Slot(str, str, "qlonglong")
-    def on_shortcut_pressed(self, component: str, action_id: str, timestamp) -> None:
-        self.triggered.emit(action_id)
+    async def register(self, action_id: str, display_name: str, key_sequence: str) -> bool:
+        if self._bus is None:
+            return False
 
-    def is_available(self) -> bool:
-        return self._available
+        key_int = _key_to_int(key_sequence)
+        if key_int is None:
+            log.warning("Secuencia de teclas inválida: %s", key_sequence)
+            return False
+
+        action_tuple = [COMPONENT, action_id, COMPONENT_FRIENDLY, display_name]
+
+        reply = await self._bus.call(Message(
+            destination="org.kde.kglobalaccel", path="/kglobalaccel",
+            interface="org.kde.KGlobalAccel", member="doRegister",
+            signature="as", body=[action_tuple],
+        ))
+        if reply.message_type == MessageType.ERROR:
+            log.warning("doRegister falló para %s: %s", action_id, reply.body)
+            return False
+
+        reply = await self._bus.call(Message(
+            destination="org.kde.kglobalaccel", path="/kglobalaccel",
+            interface="org.kde.KGlobalAccel", member="setShortcut",
+            signature="asaiu", body=[action_tuple, [key_int], 0],
+        ))
+        if reply.message_type == MessageType.ERROR:
+            log.warning("setShortcut falló para %s: %s", action_id, reply.body)
+            return False
+
+        self._registered_actions[action_id] = display_name
+        log.info("Atajo global registrado: %s -> %s (%s)", key_sequence, action_id, display_name)
+        return True
+
+    def _on_message(self, msg: Message):
+        if (msg.message_type == MessageType.SIGNAL
+                and msg.member == "globalShortcutPressed"
+                and msg.body and msg.body[1] in self._registered_actions):
+            self.triggered.emit(msg.body[1])
+        return False  # let other handlers see it too

@@ -5,6 +5,8 @@ description = "Nexus clipboard manager, ported to Linux/KDE Plasma from the macO
 requires-python = ">=3.11"
 dependencies = [
     "PySide6>=6.7",
+    "dbus-next>=0.2",
+    "qasync>=0.27",
 ]
 
 [project.scripts]

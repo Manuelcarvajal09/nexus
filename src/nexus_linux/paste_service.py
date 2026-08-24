@@ -21,12 +21,14 @@ documented in MIGRATION_LINUX.md:
 
 import shutil
 import subprocess
+import time
 from typing import Optional
 
 from .storage import ClipItem
 
 YDOTOOL_BIN = shutil.which("ydotool")
 WL_COPY_BIN = shutil.which("wl-copy")
+WL_PASTE_BIN = shutil.which("wl-paste")
 
 
 class PasteService:
@@ -59,9 +61,34 @@ class PasteService:
                 args, input=data, timeout=2,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            return True
         except (subprocess.TimeoutExpired, FileNotFoundError):
             return False
+
+        if item.kind in ("text", "url"):
+            self._wait_until_clipboard_matches(data)
+        else:
+            time.sleep(0.05)  # wl-copy's background daemon needs a beat to take ownership
+        return True
+
+    @staticmethod
+    def _wait_until_clipboard_matches(expected: bytes, attempts: int = 6, delay: float = 0.03) -> bool:
+        """wl-copy forks a background process to actually own the selection;
+        calling write_to_clipboard twice in quick succession (exactly what
+        ClipStack.paste_next_and_advance does) can otherwise race and leave
+        stale content on the clipboard. Confirmed live on Erwin (2026-08-24)."""
+        if WL_PASTE_BIN is None:
+            return False
+        for _ in range(attempts):
+            try:
+                result = subprocess.run(
+                    [WL_PASTE_BIN, "--no-newline"], capture_output=True, timeout=1
+                )
+            except (subprocess.TimeoutExpired, FileNotFoundError):
+                return False
+            if result.stdout == expected:
+                return True
+            time.sleep(delay)
+        return False
 
     def synthetic_paste(self) -> bool:
         """Sends Ctrl+V via ydotool. Returns False if ydotool/ydotoold is

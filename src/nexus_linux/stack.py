@@ -17,8 +17,17 @@ class ClipStack:
     reversed_order: bool = False
     _items: list[ClipItem] = field(default_factory=list)
 
-    def add(self, item: ClipItem) -> None:
+    def add(self, item: ClipItem) -> bool:
+        """Mirrors PasteStack.swift's collectLatestCopy: skips an item
+        already present in THIS session by content hash (recopying the same
+        thing twice while the stack is open doesn't duplicate the row), then
+        arms it on the clipboard immediately so a real Ctrl+V works without
+        any extra step. Returns False if it was a same-session duplicate."""
+        if any(existing.content_hash == item.content_hash for existing in self._items):
+            return False
         self._items.append(item)
+        self.arm_next()
+        return True
 
     def remove_persistent(self, item_id: int) -> None:
         self._items = [i for i in self._items if i.id != item_id]
@@ -50,3 +59,16 @@ class ClipStack:
         if idx is None:
             return None
         return self._items.pop(idx)
+
+    def paste_next_and_advance(self) -> Optional[ClipItem]:
+        """One call = mirrors what a real Ctrl+V does in the original: paste
+        the current head into whatever window has focus, remove it from the
+        stack, and leave the following item armed on the clipboard ready for
+        the next call. Returns the item that was pasted, or None if empty."""
+        item = self.arm_next()
+        if item is None:
+            return None
+        self.paste_service.synthetic_paste()
+        self.consume_next()
+        self.arm_next()  # ready the new head immediately, no extra step needed
+        return item

@@ -1,13 +1,23 @@
 """Entry point: tray icon (mirrors AppDelegate.setUpStatusItem), clipboard
-monitor wiring, global shortcut, and retention cleanup timer (Nexus's
-Constants.retentionDays = 30)."""
+monitor wiring, global shortcuts, and retention cleanup timer (Nexus's
+Constants.retentionDays = 30).
 
+Runs Qt's event loop through qasync instead of plain app.exec(). This is
+required by GlobalShortcuts: kglobalaccel needs the exact same D-Bus
+connection that registered a shortcut to stay open for the app's whole
+lifetime (see global_shortcuts.py), and dbus_next -- the library that can
+actually send the correctly-typed D-Bus arguments kglobalaccel expects --
+is asyncio-based. qasync merges that asyncio loop with Qt's own so both run
+on the same thread without blocking each other."""
+
+import asyncio
 import logging
 import sys
 from pathlib import Path
 
+import qasync
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon, QShortcut, QKeySequence
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import dbus_service, paths
@@ -32,13 +42,8 @@ def _setup_logging() -> None:
     )
 
 
-def main() -> int:
-    _setup_logging()
+async def _run(app: QApplication, close_event: asyncio.Event) -> None:
     log = logging.getLogger("nexus")
-
-    app = QApplication(sys.argv)
-    app.setApplicationName("Nexus")
-    app.setQuitOnLastWindowClosed(False)
 
     storage = StorageService()
     log.info("Storage abierto en %s", paths.DB_PATH)
@@ -58,11 +63,6 @@ def main() -> int:
             stack_window.add_capture(item)
 
     monitor.captured.connect(on_captured)
-
-    # In-app convenience shortcut (Wayland has no reliable global-hotkey path
-    # yet, see MIGRATION_LINUX.md) -- fires while a Nexus window has focus.
-    for w in (window, stack_window):
-        QShortcut(QKeySequence("Ctrl+Shift+C"), w, activated=stack_window.show_and_focus)
 
     tray_icon_path = RESOURCES_DIR / "nexus-tray.png"
     tray = QSystemTrayIcon(QIcon(str(tray_icon_path)))
@@ -89,19 +89,38 @@ def main() -> int:
     )
     if dbus_svc is not None:
         log.info(
-            "Servicio D-Bus listo para atajos KDE: "
+            "Servicio D-Bus manual disponible (respaldo): "
             "qdbus6 %s %s ShowMainPanel | ShowStack",
             dbus_service.SERVICE_NAME, dbus_service.OBJECT_PATH,
         )
 
     shortcuts = GlobalShortcuts()
-    if shortcuts.register("toggle-main-panel", "Abrir panel principal de Nexus", "Meta+Shift+V"):
-        log.info("Atajo global registrado vía kglobalaccel: Meta+Shift+V")
-        shortcuts.triggered.connect(
-            lambda action_id: window.show_and_focus() if action_id == "toggle-main-panel" else None
+    if await shortcuts.connect_bus():
+        ok_stack = await shortcuts.register("toggle-stack", "Abrir Nexus Stack", "Ctrl+Shift+C")
+        ok_panel = await shortcuts.register("toggle-main-panel", "Abrir historial de Nexus", "Ctrl+Shift+V")
+        def on_shortcut(action_id: str) -> None:
+            log.info("Atajo global disparado: %s", action_id)
+            if action_id == "toggle-stack":
+                if stack_window.is_collecting() and stack_window.has_pending_items():
+                    # Stack already open and holding items: this second (and
+                    # further) press means "paste the head into whatever has
+                    # focus right now and advance" -- the closest available
+                    # approximation to macOS's global Cmd+V monitor, since
+                    # Wayland has no safe way to observe an arbitrary app's
+                    # own Ctrl+V (see MIGRATION_LINUX.md).
+                    stack_window.advance()
+                else:
+                    stack_window.show_and_focus()
+            elif action_id == "toggle-main-panel":
+                window.show_and_focus()
+
+        shortcuts.triggered.connect(on_shortcut)
+        log.info(
+            "Atajos globales: Ctrl+Shift+C(Stack)=%s Ctrl+Shift+V(Historial)=%s",
+            ok_stack, ok_panel,
         )
     else:
-        log.warning("kglobalaccel no disponible; el atajo global no quedó activo.")
+        log.warning("No se pudo conectar al bus D-Bus para atajos globales.")
 
     retention_timer = QTimer()
     retention_timer.timeout.connect(lambda: log.info(
@@ -110,7 +129,24 @@ def main() -> int:
     retention_timer.start(6 * 60 * 60 * 1000)  # every 6h, same order of magnitude as a daily sweep
 
     log.info("Nexus Linux iniciado")
-    return app.exec()
+    await close_event.wait()
+
+
+def main() -> int:
+    _setup_logging()
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("Nexus")
+    app.setQuitOnLastWindowClosed(False)
+
+    loop = qasync.QEventLoop(app)
+    asyncio.set_event_loop(loop)
+    close_event = asyncio.Event()
+    app.aboutToQuit.connect(close_event.set)
+
+    with loop:
+        loop.run_until_complete(_run(app, close_event))
+    return 0
 
 
 if __name__ == "__main__":
