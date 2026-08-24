@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -67,6 +68,7 @@ class MainWindow(QWidget):
         self._list.itemActivated.connect(self._on_item_activated)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
+        self._list.currentItemChanged.connect(self._on_list_selection_changed)
         content.addWidget(self._list, stretch=1)
 
         self._empty_label = QLabel("Tu historial está vacío. Copia algo para empezar.")
@@ -74,6 +76,19 @@ class MainWindow(QWidget):
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setWordWrap(True)
         content.addWidget(self._empty_label)
+
+        actions = QHBoxLayout()
+        self._pin_btn = QPushButton("📌 Agregar a pinboard")
+        self._pin_btn.setEnabled(False)
+        self._pin_btn.clicked.connect(self._on_pin_button_clicked)
+        actions.addWidget(self._pin_btn)
+        actions.addStretch()
+        self._delete_btn = QPushButton("Eliminar")
+        self._delete_btn.setObjectName("danger")
+        self._delete_btn.setEnabled(False)
+        self._delete_btn.clicked.connect(self._on_delete_button_clicked)
+        actions.addWidget(self._delete_btn)
+        content.addLayout(actions)
 
         outer.addLayout(content, stretch=1)
 
@@ -120,6 +135,67 @@ class MainWindow(QWidget):
             return
         self._paste.paste(item, synthesize=True)
         self.hide()
+
+    def _on_list_selection_changed(self, current: QListWidgetItem, _previous) -> None:
+        has_selection = current is not None
+        self._pin_btn.setEnabled(has_selection)
+        self._delete_btn.setEnabled(has_selection)
+
+    def _show_pinboard_menu(self, item: ClipItem, global_pos) -> None:
+        """Shared by the right-click menu and the visible "Agregar a
+        pinboard" button, so there are two independent, equally-functional
+        ways to reach the same action."""
+        menu = QMenu(self)
+        boards = self._storage.list_pinboards()
+        board_actions = {}
+        if boards:
+            for board in boards:
+                action = menu.addAction(board.display_name)
+                action.setCheckable(True)
+                action.setChecked(board.id in item.pinboard_ids)
+                board_actions[action] = board.id
+        else:
+            no_boards_action = menu.addAction("No tienes pinboards todavía")
+            no_boards_action.setEnabled(False)
+        if item.is_pinned:
+            menu.addSeparator()
+            remove_all_action = menu.addAction("Quitar de todos los pinboards")
+        else:
+            remove_all_action = None
+        chosen = menu.exec(global_pos)
+
+        if chosen in board_actions:
+            board_id = board_actions[chosen]
+            if board_id in item.pinboard_ids:
+                self._storage.remove_from_pinboard(item.id, board_id)
+            else:
+                self._storage.add_to_pinboard(item.id, board_id)
+            self.refresh()
+        elif chosen == remove_all_action:
+            for board_id in item.pinboard_ids:
+                self._storage.remove_from_pinboard(item.id, board_id)
+            self.refresh()
+
+    def _on_pin_button_clicked(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        if not self._storage.list_pinboards():
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, "Sin pinboards",
+                "Todavía no tienes ningún pinboard. Créalo con el botón "
+                "\"+ Nuevo pinboard\" en el panel izquierdo.",
+            )
+            return
+        self._show_pinboard_menu(item, self._pin_btn.mapToGlobal(self._pin_btn.rect().bottomLeft()))
+
+    def _on_delete_button_clicked(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        self._storage.delete(item.id)
+        self.refresh()
 
     def _on_context_menu(self, pos) -> None:
         list_item = self._list.itemAt(pos)

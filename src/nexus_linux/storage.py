@@ -222,6 +222,20 @@ class StorageService:
         )
         self._conn.commit()
 
+    def move_pinboard(self, pinboard_id: int, direction: int) -> None:
+        """direction: -1 to move up (earlier), +1 to move down (later)."""
+        boards = self.list_pinboards()
+        index = next((i for i, b in enumerate(boards) if b.id == pinboard_id), None)
+        if index is None:
+            return
+        swap_with = index + direction
+        if not (0 <= swap_with < len(boards)):
+            return
+        a, b = boards[index], boards[swap_with]
+        self._conn.execute("UPDATE pinboards SET sort_order = ? WHERE id = ?", (b.sort_order, a.id))
+        self._conn.execute("UPDATE pinboards SET sort_order = ? WHERE id = ?", (a.sort_order, b.id))
+        self._conn.commit()
+
     def delete_pinboard(self, pinboard_id: int) -> None:
         self._conn.execute("DELETE FROM pinboards WHERE id = ?", (pinboard_id,))
         self._conn.commit()

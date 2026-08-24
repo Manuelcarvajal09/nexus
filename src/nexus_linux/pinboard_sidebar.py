@@ -49,18 +49,9 @@ class PinboardSidebar(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
 
-        header = QHBoxLayout()
         label = QLabel("PINBOARDS")
         label.setObjectName("subtitle")
-        header.addWidget(label)
-        header.addStretch()
-        add_btn = QPushButton("+")
-        add_btn.setObjectName("flat")
-        add_btn.setFixedWidth(24)
-        add_btn.setToolTip("Nuevo pinboard")
-        add_btn.clicked.connect(self._on_create)
-        header.addWidget(add_btn)
-        root.addLayout(header)
+        root.addWidget(label)
 
         self._list = QListWidget()
         self._list.setObjectName("sidebarList")
@@ -68,6 +59,16 @@ class PinboardSidebar(QWidget):
         self._list.customContextMenuRequested.connect(self._on_context_menu)
         self._list.currentItemChanged.connect(self._on_selection_changed)
         root.addWidget(self._list, stretch=1)
+
+        add_btn = QPushButton("+ Nuevo pinboard")
+        add_btn.setObjectName("primary")
+        add_btn.clicked.connect(self._on_create)
+        root.addWidget(add_btn)
+
+        hint = QLabel("Clic derecho en un pinboard\npara editar, mover o eliminar.")
+        hint.setObjectName("subtitle")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
 
         self.refresh()
 
@@ -122,6 +123,9 @@ class PinboardSidebar(QWidget):
         for candidate in SUGGESTED_EMOJI:
             emoji_actions[emoji_menu.addAction(candidate)] = candidate
         menu.addSeparator()
+        move_up_action = menu.addAction("Mover arriba")
+        move_down_action = menu.addAction("Mover abajo")
+        menu.addSeparator()
         delete_action = menu.addAction("Eliminar")
         chosen = menu.exec(self._list.mapToGlobal(pos))
 
@@ -134,6 +138,14 @@ class PinboardSidebar(QWidget):
                 self.changed.emit()
         elif chosen in emoji_actions:
             self._storage.update_pinboard(row_id, emoji=emoji_actions[chosen])
+            self.refresh()
+            self.changed.emit()
+        elif chosen == move_up_action:
+            self._storage.move_pinboard(row_id, -1)
+            self.refresh()
+            self.changed.emit()
+        elif chosen == move_down_action:
+            self._storage.move_pinboard(row_id, 1)
             self.refresh()
             self.changed.emit()
         elif chosen == delete_action:
