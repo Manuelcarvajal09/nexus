@@ -1,8 +1,9 @@
-"""Main panel: searchable clip history, mirrors Nexus's MainPanel.
-Borderless-panel-with-drag-handle from the Swift version is replaced with a
-plain frameless-on-demand QWidget -- KDE Wayland doesn't support the
-non-activating floating panel trick AppKit used, so we keep it simple and
-stable per the migration priority order (stability over visual parity)."""
+"""Main panel: searchable clip history + pinboards sidebar, mirrors Nexus's
+MainPanel + PinboardSidebar. Borderless-panel-with-drag-handle from the Swift
+version is replaced with a plain frameless-on-demand QWidget -- KDE Wayland
+doesn't support the non-activating floating panel trick AppKit used, so we
+keep it simple and stable per the migration priority order (stability over
+visual parity)."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
@@ -13,13 +14,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from . import styles
 from .paste_service import PasteService
+from .pinboard_sidebar import PinboardSidebar
 from .storage import ClipItem, StorageService
 
 KIND_ICONS = {"text": "📝", "url": "🔗", "image": "🖼", "file": "📄"}
@@ -30,52 +31,67 @@ class MainWindow(QWidget):
         super().__init__(parent)
         self._storage = storage
         self._paste = paste_service
+        self._current_pinboard_id: int | None = None
 
         self.setWindowTitle("Nexus")
-        self.resize(420, 580)
+        self.resize(620, 580)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(14)
+
+        self._sidebar = PinboardSidebar(storage)
+        self._sidebar.board_selected.connect(self._on_board_selected)
+        outer.addWidget(self._sidebar)
+
+        content = QVBoxLayout()
+        content.setSpacing(10)
 
         header = QHBoxLayout()
-        title = QLabel("Nexus")
-        title.setObjectName("title")
-        header.addWidget(title)
+        self._title = QLabel("Historial")
+        self._title.setObjectName("title")
+        header.addWidget(self._title)
         header.addStretch()
         self._count_badge = QLabel("0")
         self._count_badge.setObjectName("badge")
         header.addWidget(self._count_badge)
-        root.addLayout(header)
+        content.addLayout(header)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Buscar en el historial…")
         self._search.textChanged.connect(self.refresh)
-        root.addWidget(self._search)
+        content.addWidget(self._search)
 
         self._list = QListWidget()
         self._list.itemActivated.connect(self._on_item_activated)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
-        root.addWidget(self._list, stretch=1)
+        content.addWidget(self._list, stretch=1)
 
         self._empty_label = QLabel("Tu historial está vacío. Copia algo para empezar.")
         self._empty_label.setObjectName("emptyState")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setWordWrap(True)
-        root.addWidget(self._empty_label)
+        content.addWidget(self._empty_label)
+
+        outer.addLayout(content, stretch=1)
 
         self.setStyleSheet(styles.QSS)
         self.refresh()
 
+    def _on_board_selected(self, board) -> None:
+        self._current_pinboard_id = board.id if board is not None else None
+        self._title.setText(board.display_name if board is not None else "Historial")
+        self.refresh()
+
     def refresh(self) -> None:
         query = self._search.text().strip()
-        items = self._storage.recent(limit=200, query=query)
+        items = self._storage.recent(limit=200, query=query, pinboard_id=self._current_pinboard_id)
         self._list.clear()
         for item in items:
             icon = KIND_ICONS.get(item.kind, "")
-            pin = "📌 " if item.pinned else ""
+            pin = "📌 " if item.is_pinned else ""
             label = f"{pin}{icon}  {item.preview()}"
             list_item = QListWidgetItem(label)
             list_item.setData(Qt.ItemDataRole.UserRole, item.id)
@@ -86,8 +102,9 @@ class MainWindow(QWidget):
             self._list.addItem(list_item)
 
         self._count_badge.setText(str(len(items)))
-        self._empty_label.setVisible(len(items) == 0 and not query)
-        self._list.setVisible(not (len(items) == 0 and not query))
+        empty = len(items) == 0 and not query
+        self._empty_label.setVisible(empty)
+        self._list.setVisible(not empty)
 
     def _selected_item(self) -> ClipItem | None:
         current = self._list.currentItem()
@@ -114,11 +131,33 @@ class MainWindow(QWidget):
             return
 
         menu = QMenu(self)
-        pin_action = menu.addAction("Desanclar" if item.pinned else "Anclar")
+        boards = self._storage.list_pinboards()
+        board_actions = {}
+        if boards:
+            add_menu = menu.addMenu("Agregar a pinboard")
+            for board in boards:
+                action = add_menu.addAction(board.display_name)
+                action.setCheckable(True)
+                action.setChecked(board.id in item.pinboard_ids)
+                board_actions[action] = board.id
+        if item.is_pinned:
+            remove_all_action = menu.addAction("Quitar de todos los pinboards")
+        else:
+            remove_all_action = None
+        menu.addSeparator()
         delete_action = menu.addAction("Eliminar")
         chosen = menu.exec(self._list.mapToGlobal(pos))
-        if chosen == pin_action:
-            self._storage.set_pinned(item.id, not item.pinned)
+
+        if chosen in board_actions:
+            board_id = board_actions[chosen]
+            if board_id in item.pinboard_ids:
+                self._storage.remove_from_pinboard(item.id, board_id)
+            else:
+                self._storage.add_to_pinboard(item.id, board_id)
+            self.refresh()
+        elif chosen == remove_all_action:
+            for board_id in item.pinboard_ids:
+                self._storage.remove_from_pinboard(item.id, board_id)
             self.refresh()
         elif chosen == delete_action:
             self._storage.delete(item.id)

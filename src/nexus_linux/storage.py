@@ -1,11 +1,15 @@
-"""SQLite persistence, mirroring Nexus's Core Data schema (ClipItem) and its
-capture rule: dedup by SHA-256, re-copying identical content updates
-timestamp/source instead of creating a new row."""
+"""SQLite persistence, mirroring Nexus's Core Data schema (ClipItem +
+Pinboard) and its capture rule: dedup by SHA-256, re-copying identical
+content updates timestamp/source instead of creating a new row.
+
+Pinboards mirror Models/Pinboard.swift: named, colored/emoji boards; an item
+can belong to any number of them (many-to-many, unlike a single boolean
+"pinned" flag); membership exempts an item from the 30-day retention purge."""
 
 import hashlib
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -25,7 +29,32 @@ CREATE TABLE IF NOT EXISTS clip_items (
     pinned INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_clip_items_updated_at ON clip_items(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS pinboards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    color_hex TEXT NOT NULL,
+    emoji TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pinboard_items (
+    pinboard_id INTEGER NOT NULL REFERENCES pinboards(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES clip_items(id) ON DELETE CASCADE,
+    PRIMARY KEY (pinboard_id, item_id)
+);
 """
+
+# Same palette/suggestions as Pinboard.swift, so a board created here looks
+# like one created in the original.
+AVAILABLE_COLORS = [
+    "#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#32ADE6",
+    "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#8E8E93", "#A2845E",
+    "#D8B273", "#B8943C", "#00A6FF", "#7C4DFF",
+    "#FF4D8D", "#00C853", "#FF6D00", "#00BCD4",
+]
+SUGGESTED_EMOJI = ["📌", "⭐️", "🔥", "💡", "🎯", "📎", "🗂️", "🎨", "🚀", "❤️"]
 
 
 @dataclass
@@ -39,7 +68,11 @@ class ClipItem:
     source_app: Optional[str]
     created_at: float
     updated_at: float
-    pinned: bool
+    pinboard_ids: list[int] = field(default_factory=list)
+
+    @property
+    def is_pinned(self) -> bool:
+        return len(self.pinboard_ids) > 0
 
     def preview(self, max_len: int = 80) -> str:
         if self.kind == "image":
@@ -50,10 +83,27 @@ class ClipItem:
         return text[:max_len] + ("…" if len(text) > max_len else "")
 
 
+@dataclass
+class Pinboard:
+    id: int
+    name: str
+    color_hex: str
+    emoji: Optional[str]
+    sort_order: int
+    created_at: float
+
+    @property
+    def display_name(self) -> str:
+        if self.emoji:
+            return f"{self.emoji} {self.name}"
+        return self.name
+
+
 class StorageService:
     def __init__(self, db_path: Path = paths.DB_PATH):
         paths.ensure_dirs()
         self._conn = sqlite3.connect(str(db_path))
+        self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
 
@@ -100,47 +150,109 @@ class StorageService:
         self._conn.commit()
         return self.get(cur.lastrowid)
 
-    def get(self, item_id: int) -> ClipItem:
+    def get(self, item_id: int) -> Optional[ClipItem]:
         row = self._conn.execute("SELECT * FROM clip_items WHERE id = ?", (item_id,)).fetchone()
         return self._row_to_item(row)
 
-    def recent(self, limit: int = 200, query: str = "") -> list[ClipItem]:
+    def recent(self, limit: int = 200, query: str = "", pinboard_id: Optional[int] = None) -> list[ClipItem]:
+        where = []
+        params: list = []
+        joins = ""
+        if pinboard_id is not None:
+            joins = "JOIN pinboard_items pi ON pi.item_id = clip_items.id"
+            where.append("pi.pinboard_id = ?")
+            params.append(pinboard_id)
         if query:
-            rows = self._conn.execute(
-                """SELECT * FROM clip_items
-                   WHERE text_content LIKE ? OR file_path LIKE ?
-                   ORDER BY pinned DESC, updated_at DESC LIMIT ?""",
-                (f"%{query}%", f"%{query}%", limit),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT * FROM clip_items ORDER BY pinned DESC, updated_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            where.append("(text_content LIKE ? OR file_path LIKE ?)")
+            params += [f"%{query}%", f"%{query}%"]
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        params.append(limit)
+        rows = self._conn.execute(
+            f"""SELECT clip_items.* FROM clip_items {joins} {where_sql}
+                ORDER BY updated_at DESC LIMIT ?""",
+            params,
+        ).fetchall()
         return [self._row_to_item(r) for r in rows]
 
     def delete(self, item_id: int) -> None:
         self._conn.execute("DELETE FROM clip_items WHERE id = ?", (item_id,))
         self._conn.commit()
 
-    def set_pinned(self, item_id: int, pinned: bool) -> None:
-        self._conn.execute("UPDATE clip_items SET pinned = ? WHERE id = ?", (int(pinned), item_id))
-        self._conn.commit()
-
     def purge_older_than(self, days: int) -> int:
         cutoff = time.time() - days * 86400
         cur = self._conn.execute(
-            "DELETE FROM clip_items WHERE updated_at < ? AND pinned = 0", (cutoff,)
+            """DELETE FROM clip_items WHERE updated_at < ? AND id NOT IN
+               (SELECT DISTINCT item_id FROM pinboard_items)""",
+            (cutoff,),
         )
         self._conn.commit()
         return cur.rowcount
 
-    @staticmethod
-    def _row_to_item(row) -> Optional[ClipItem]:
+    # -- Pinboards --------------------------------------------------------
+
+    def list_pinboards(self) -> list[Pinboard]:
+        rows = self._conn.execute("SELECT * FROM pinboards ORDER BY sort_order, id").fetchall()
+        return [self._row_to_pinboard(r) for r in rows]
+
+    def create_pinboard(self, name: str, color_hex: Optional[str] = None, emoji: Optional[str] = None) -> Pinboard:
+        count = self._conn.execute("SELECT COUNT(*) FROM pinboards").fetchone()[0]
+        color_hex = color_hex or AVAILABLE_COLORS[count % len(AVAILABLE_COLORS)]
+        cur = self._conn.execute(
+            "INSERT INTO pinboards (name, color_hex, emoji, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name, color_hex, emoji, count, time.time()),
+        )
+        self._conn.commit()
+        return self.get_pinboard(cur.lastrowid)
+
+    def get_pinboard(self, pinboard_id: int) -> Optional[Pinboard]:
+        row = self._conn.execute("SELECT * FROM pinboards WHERE id = ?", (pinboard_id,)).fetchone()
+        return self._row_to_pinboard(row)
+
+    def update_pinboard(self, pinboard_id: int, name: Optional[str] = None,
+                         color_hex: Optional[str] = None, emoji: Optional[str] = None) -> None:
+        board = self.get_pinboard(pinboard_id)
+        if board is None:
+            return
+        self._conn.execute(
+            "UPDATE pinboards SET name = ?, color_hex = ?, emoji = ? WHERE id = ?",
+            (name if name is not None else board.name,
+             color_hex if color_hex is not None else board.color_hex,
+             emoji if emoji is not None else board.emoji,
+             pinboard_id),
+        )
+        self._conn.commit()
+
+    def delete_pinboard(self, pinboard_id: int) -> None:
+        self._conn.execute("DELETE FROM pinboards WHERE id = ?", (pinboard_id,))
+        self._conn.commit()
+
+    def add_to_pinboard(self, item_id: int, pinboard_id: int) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO pinboard_items (pinboard_id, item_id) VALUES (?, ?)",
+            (pinboard_id, item_id),
+        )
+        self._conn.commit()
+
+    def remove_from_pinboard(self, item_id: int, pinboard_id: int) -> None:
+        self._conn.execute(
+            "DELETE FROM pinboard_items WHERE pinboard_id = ? AND item_id = ?", (pinboard_id, item_id)
+        )
+        self._conn.commit()
+
+    def pinboards_for_item(self, item_id: int) -> list[int]:
+        rows = self._conn.execute(
+            "SELECT pinboard_id FROM pinboard_items WHERE item_id = ?", (item_id,)
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    # -----------------------------------------------------------------
+
+    def _row_to_item(self, row) -> Optional[ClipItem]:
         if row is None:
             return None
+        item_id = row[0]
         return ClipItem(
-            id=row[0],
+            id=item_id,
             content_hash=row[1],
             kind=row[2],
             text_content=row[3],
@@ -149,5 +261,14 @@ class StorageService:
             source_app=row[6],
             created_at=row[7],
             updated_at=row[8],
-            pinned=bool(row[9]),
+            pinboard_ids=self.pinboards_for_item(item_id),
+        )
+
+    @staticmethod
+    def _row_to_pinboard(row) -> Optional[Pinboard]:
+        if row is None:
+            return None
+        return Pinboard(
+            id=row[0], name=row[1], color_hex=row[2], emoji=row[3],
+            sort_order=row[4], created_at=row[5],
         )

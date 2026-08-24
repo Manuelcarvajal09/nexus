@@ -54,6 +54,8 @@ Nexus-linux/
 │   ├── paste_service.py       escritura vía wl-copy + paste sintético vía ydotool
 │   ├── stack.py                lógica de Nexus Stack (FIFO/LIFO)
 │   ├── stack_window.py         ventana de Nexus Stack
+│   ├── pinboard_sidebar.py     sidebar de Pinboards (tableros con nombre/color/emoji)
+│   ├── dbus_service.py         servicio D-Bus propio (para atajos KDE personalizados)
 │   ├── styles.py                tema visual (QSS + glow)
 │   ├── global_shortcuts.py    registro de atajos vía kglobalaccel/D-Bus
 │   ├── main_window.py         panel principal (búsqueda, lista, menú contextual)

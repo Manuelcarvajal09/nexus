@@ -89,6 +89,27 @@ QListWidget::item:selected {{
     color: {TEXT_PRIMARY};
 }}
 
+QListWidget#sidebarList::item {{
+    background-color: transparent;
+    border: none;
+    border-radius: {RADIUS_CHIP}px;
+    padding: 6px 8px;
+    margin: 1px 0;
+    color: {TEXT_SECONDARY};
+}}
+
+QListWidget#sidebarList::item:hover {{
+    background-color: {CARD_BG_HOVER};
+    border: none;
+}}
+
+QListWidget#sidebarList::item:selected {{
+    background-color: {ACCENT_DIM};
+    border: none;
+    color: {ACCENT};
+    font-weight: 600;
+}}
+
 QPushButton {{
     background-color: {CARD_BG};
     border: 1px solid {CARD_BORDER};

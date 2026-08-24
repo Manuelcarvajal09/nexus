@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import paths
+from . import dbus_service, paths
 from .clipboard_monitor import ClipboardMonitor
 from .global_shortcuts import GlobalShortcuts
 from .main_window import MainWindow
@@ -83,6 +83,16 @@ def main() -> int:
         else None
     )
     tray.show()
+
+    dbus_svc = dbus_service.register(
+        show_main_panel=window.show_and_focus, show_stack=stack_window.show_and_focus, parent=app,
+    )
+    if dbus_svc is not None:
+        log.info(
+            "Servicio D-Bus listo para atajos KDE: "
+            "qdbus6 %s %s ShowMainPanel | ShowStack",
+            dbus_service.SERVICE_NAME, dbus_service.OBJECT_PATH,
+        )
 
     shortcuts = GlobalShortcuts()
     if shortcuts.register("toggle-main-panel", "Abrir panel principal de Nexus", "Meta+Shift+V"):

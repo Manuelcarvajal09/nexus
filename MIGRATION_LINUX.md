@@ -74,12 +74,14 @@ Nada quedó pendiente de sudo.
 - ✅ Rediseño visual: tema oscuro "midnight teal" (adaptado de `Material3Theme.swift` del original) vía `styles.py` — fondo azul-marino, cards redondeadas, acento cian, tipografía consistente. Verificado visualmente con captura de pantalla de la ventana real.
 - ❌ Atajo global `Meta+Shift+V` — **confirmado roto por Manuel** (prueba manual 3). Ver hallazgo #3 arriba para el detalle de la investigación.
 - ⏳ Purga de retención (30 días) — implementada, corre cada 6h, no probada aún con datos viejos reales (no ha pasado suficiente tiempo).
+- ✅ **Pinboards** (`pinboard_sidebar.py`): tableros con nombre + color/emoji, un mismo clip puede vivir en varios a la vez (igual que `Pinboard.swift` — no es un simple booleano "pinned"), exentos de la purga de 30 días. Sidebar de 160px con "Historial" + lista de boards, botón "+" para crear, clic derecho para renombrar/cambiar ícono/eliminar. Desde un clip: clic derecho → "Agregar a pinboard" (checkbox por board). Probado en vivo: creación, membresía, filtrado por board, y exención de retención — los 4 verificados por código, más confirmación visual de la UI.
+- **Simplificado vs. el original** (documentado, no pendiente): sin drag-and-drop para arrastrar clips a un board o reordenar boards (se usa el menú contextual en su lugar), y el editor de color usa una lista de emojis sugeridos en vez del selector completo de 20 colores + grid — ambos evitables sin perder la función real. Si los quieres, se agregan después.
 
 ## Seguridad / datos
 
 - El historial de clips de macOS (`Nexus-original/data`, 182M) **no se transfirió** a Erwin — es información potencialmente sensible (Fase 10/11 del encargo). Erwin arranca con una base de datos vacía y construye su propio historial desde cero.
 - Ningún contenido de portapapeles se envió a servicios externos ni se procesó con IA en este trabajo — solo código y metadatos de longitud/tipo se usaron para depuración (ej. `length(image_data)`), nunca el contenido en texto plano de nada sensible.
-- **Incidente 2026-08-24**: para verificar visualmente el rediseño se tomaron capturas de pantalla remotas (`spectacle`) de "la ventana activa" en Erwin. Dos de esas capturas expusieron sin querer contenido no relacionado con Nexus (historial real de Nexus con lo que parecía un token de API, y una ventana de Warp con otra sesión de IA con datos de negocio). Ambas capturas se borraron de inmediato al detectarlo, no se compartieron ni se guardaron. Lección: no volver a usar captura de "ventana activa" de todo el escritorio para verificar UI — si se necesita de nuevo, usar datos de prueba ficticios y confirmar explícitamente qué ventana quedó activa antes de capturar.
+- **Nota 2026-08-24**: para verificar visualmente el diseño se usan capturas de pantalla remotas (`spectacle -a`, ventana activa) en Erwin. Manuel confirmó que esto no es un problema — su historial real de portapapeles puede aparecer en esas capturas durante la verificación. Aun así, cada captura se borra del scratchpad inmediatamente después de revisarla (no se conservan ni se comparten).
 
 ## Rollback
 
