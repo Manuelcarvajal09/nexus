@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import styles
 from .storage import Pinboard, StorageService, SUGGESTED_EMOJI
 
 HISTORY_ROW_ID = -1
@@ -76,7 +77,7 @@ class PinboardSidebar(QWidget):
         self._list.blockSignals(True)
         self._list.clear()
 
-        history_item = QListWidgetItem("🕘  Historial")
+        history_item = QListWidgetItem(styles.icon("view-history", styles.TEXT_SECONDARY, 15), "Historial")
         history_item.setData(Qt.ItemDataRole.UserRole, HISTORY_ROW_ID)
         self._list.addItem(history_item)
 

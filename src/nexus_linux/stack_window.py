@@ -7,8 +7,10 @@ global Accessibility key monitor, on Linux via evdev_stack_watcher.py when
 enabled (see MIGRATION_LINUX.md, "Stack secuencial"). The "Pegar siguiente"
 button stays as a manual fallback for when that watcher isn't running."""
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -21,7 +23,10 @@ from PySide6.QtWidgets import (
 )
 
 from . import styles
+from .row_widget import ClipRowWidget
 from .stack import ClipStack
+
+RESOURCES_DIR = Path(__file__).resolve().parent.parent.parent / "resources"
 
 
 class StackWindow(QWidget):
@@ -38,7 +43,16 @@ class StackWindow(QWidget):
         root.setSpacing(10)
 
         header = QHBoxLayout()
+        header.setSpacing(9)
+        brand = QLabel()
+        brand_pixmap = QPixmap(str(RESOURCES_DIR / "nexus-icon.png"))
+        if not brand_pixmap.isNull():
+            brand.setPixmap(brand_pixmap.scaled(
+                26, 26, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            ))
+        header.addWidget(brand)
         title_box = QVBoxLayout()
+        title_box.setSpacing(1)
         title = QLabel("Nexus Stack")
         title.setObjectName("title")
         self._subtitle = QLabel("")
@@ -55,8 +69,10 @@ class StackWindow(QWidget):
         root.addLayout(header)
 
         self._list = QListWidget()
+        self._list.setSpacing(0)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
+        self._list.currentItemChanged.connect(self._on_selection_changed)
         root.addWidget(self._list, stretch=1)
 
         self._empty_label = QLabel("Copia algo (Ctrl+C) para empezar a coleccionar en el Stack.")
@@ -104,15 +120,12 @@ class StackWindow(QWidget):
         self._list.clear()
         display_order = list(reversed(items)) if self._stack.reversed_order else items
         for position, item in enumerate(display_order, start=1):
-            icon_char = {"text": "📝", "url": "🔗", "image": "🖼", "file": "📄"}.get(item.kind, "")
-            label = f"{position}. {icon_char} {item.preview()}"
-            list_item = QListWidgetItem(label)
+            list_item = QListWidgetItem()
             list_item.setData(Qt.ItemDataRole.UserRole, item.id)
-            if item.kind == "image" and item.image_data:
-                image = QImage()
-                image.loadFromData(item.image_data)
-                list_item.setIcon(QPixmap.fromImage(image).scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio))
+            row = ClipRowWidget(item, position=position)
+            list_item.setSizeHint(row.sizeHint())
             self._list.addItem(list_item)
+            self._list.setItemWidget(list_item, row)
 
         count = len(items)
         order_label = "FIFO" if not self._stack.reversed_order else "LIFO"
@@ -124,6 +137,16 @@ class StackWindow(QWidget):
         self._empty_label.setVisible(count == 0)
         self._list.setVisible(count > 0)
         self._paste_next_btn.setEnabled(count > 0)
+
+    def _on_selection_changed(self, current: QListWidgetItem, previous: QListWidgetItem) -> None:
+        if previous is not None:
+            row = self._list.itemWidget(previous)
+            if row is not None:
+                row.set_selected(False)
+        if current is not None:
+            row = self._list.itemWidget(current)
+            if row is not None:
+                row.set_selected(True)
 
     def _toggle_order(self) -> None:
         self._stack.reversed_order = not self._stack.reversed_order

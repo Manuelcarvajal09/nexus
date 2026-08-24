@@ -5,8 +5,10 @@ doesn't support the non-activating floating panel trick AppKit used, so we
 keep it simple and stable per the migration priority order (stability over
 visual parity)."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -22,9 +24,10 @@ from PySide6.QtWidgets import (
 from . import styles
 from .paste_service import PasteService
 from .pinboard_sidebar import PinboardSidebar
+from .row_widget import ClipRowWidget
 from .storage import ClipItem, StorageService
 
-KIND_ICONS = {"text": "📝", "url": "🔗", "image": "🖼", "file": "📄"}
+RESOURCES_DIR = Path(__file__).resolve().parent.parent.parent / "resources"
 
 
 class MainWindow(QWidget):
@@ -50,6 +53,14 @@ class MainWindow(QWidget):
         content.setSpacing(10)
 
         header = QHBoxLayout()
+        header.setSpacing(9)
+        brand = QLabel()
+        brand_pixmap = QPixmap(str(RESOURCES_DIR / "nexus-icon.png"))
+        if not brand_pixmap.isNull():
+            brand.setPixmap(brand_pixmap.scaled(
+                26, 26, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            ))
+        header.addWidget(brand)
         self._title = QLabel("Historial")
         self._title.setObjectName("title")
         header.addWidget(self._title)
@@ -65,6 +76,8 @@ class MainWindow(QWidget):
         content.addWidget(self._search)
 
         self._list = QListWidget()
+        self._list.setSpacing(0)
+        self._list.setUniformItemSizes(False)
         self._list.itemActivated.connect(self._on_item_activated)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
@@ -105,16 +118,12 @@ class MainWindow(QWidget):
         items = self._storage.recent(limit=200, query=query, pinboard_id=self._current_pinboard_id)
         self._list.clear()
         for item in items:
-            icon = KIND_ICONS.get(item.kind, "")
-            pin = "📌 " if item.is_pinned else ""
-            label = f"{pin}{icon}  {item.preview()}"
-            list_item = QListWidgetItem(label)
+            list_item = QListWidgetItem()
             list_item.setData(Qt.ItemDataRole.UserRole, item.id)
-            if item.kind == "image" and item.image_data:
-                image = QImage()
-                image.loadFromData(item.image_data)
-                list_item.setIcon(QPixmap.fromImage(image).scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio))
+            row = ClipRowWidget(item)
+            list_item.setSizeHint(row.sizeHint())
             self._list.addItem(list_item)
+            self._list.setItemWidget(list_item, row)
 
         self._count_badge.setText(str(len(items)))
         empty = len(items) == 0 and not query
@@ -136,7 +145,15 @@ class MainWindow(QWidget):
         self._paste.paste(item, synthesize=True)
         self.hide()
 
-    def _on_list_selection_changed(self, current: QListWidgetItem, _previous) -> None:
+    def _on_list_selection_changed(self, current: QListWidgetItem, previous: QListWidgetItem) -> None:
+        if previous is not None:
+            row = self._list.itemWidget(previous)
+            if row is not None:
+                row.set_selected(False)
+        if current is not None:
+            row = self._list.itemWidget(current)
+            if row is not None:
+                row.set_selected(True)
         has_selection = current is not None
         self._pin_btn.setEnabled(has_selection)
         self._delete_btn.setEnabled(has_selection)

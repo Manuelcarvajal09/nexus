@@ -1,0 +1,90 @@
+"""Reusable clip row: icon chip + title + muted metadata line, used by both
+MainWindow's history list and StackWindow's collection list so they share
+one visual language instead of each hand-rolling QListWidgetItem text."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+
+from . import styles
+
+KIND_LABELS = {"text": "Texto", "url": "Enlace", "image": "Imagen", "file": "Archivo"}
+BADGE_SIZE = 34
+
+
+def _circular_thumbnail(image_data: bytes, size: int) -> QPixmap:
+    source = QImage()
+    source.loadFromData(image_data)
+    scaled = QPixmap.fromImage(source).scaled(
+        size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    result = QPixmap(size, size)
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    path = QPainterPath()
+    path.addEllipse(0, 0, size, size)
+    painter.setClipPath(path)
+    x = (scaled.width() - size) // 2
+    y = (scaled.height() - size) // 2
+    painter.drawPixmap(-x, -y, scaled)
+    painter.end()
+    return result
+
+
+class ClipRowWidget(QWidget):
+    def __init__(self, item, position: int | None = None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("clipRow")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setProperty("selected", "false")
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(10, 9, 12, 9)
+        root.setSpacing(11)
+
+        badge = QWidget()
+        badge.setObjectName("iconBadge")
+        badge.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        badge.setFixedSize(BADGE_SIZE, BADGE_SIZE)
+        badge_layout = QVBoxLayout(badge)
+        badge_layout.setContentsMargins(0, 0, 0, 0)
+        icon_label = QLabel()
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        if item.kind == "image" and item.image_data:
+            icon_label.setPixmap(_circular_thumbnail(item.image_data, BADGE_SIZE))
+            icon_label.setFixedSize(BADGE_SIZE, BADGE_SIZE)
+        else:
+            icon_label.setPixmap(styles.kind_icon(item.kind).pixmap(18, 18))
+        badge_layout.addWidget(icon_label)
+        root.addWidget(badge)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
+        title = QLabel(item.preview(64))
+        title.setObjectName("rowTitle")
+        title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        text_col.addWidget(title)
+
+        meta_parts = [KIND_LABELS.get(item.kind, item.kind)]
+        if position is not None:
+            meta_parts.insert(0, f"#{position}")
+        if getattr(item, "is_pinned", False):
+            meta_parts.append("anclado")
+        meta = QLabel("  ·  ".join(meta_parts))
+        meta.setObjectName("rowMeta")
+        text_col.addWidget(meta)
+
+        root.addLayout(text_col, stretch=1)
+
+        if getattr(item, "is_pinned", False):
+            pin = QLabel("📌")
+            pin.setStyleSheet("background: transparent; font-size: 12px;")
+            root.addWidget(pin)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", "true" if selected else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)

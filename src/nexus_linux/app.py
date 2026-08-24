@@ -17,7 +17,7 @@ from pathlib import Path
 
 import qasync
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import dbus_service, paths
@@ -155,6 +155,17 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Nexus")
     app.setQuitOnLastWindowClosed(False)
+
+    # Without a full desktop platform-theme plugin, Qt resolves
+    # QIcon.fromTheme() against the empty "hicolor" fallback instead of the
+    # desktop's actual icon set -- confirmed live on Erwin: QIcon.themeName()
+    # read back "hicolor" and every lookup (e.g. "text-x-generic") returned a
+    # null icon even though /usr/share/icons/breeze has it. Must be set after
+    # QApplication exists; styles.icon()'s kind badges depend on this.
+    QIcon.setThemeName("breeze-dark")
+
+    if "Inter" in QFontDatabase.families():
+        app.setFont(QFont("Inter", 10))
 
     loop = qasync.QEventLoop(app)
     asyncio.set_event_loop(loop)
