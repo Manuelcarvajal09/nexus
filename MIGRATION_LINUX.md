@@ -183,3 +183,23 @@ Manuel pidió una auditoría honesta comparando contra una app profesional real,
 - Rotación del archivo de log (`~/.cache/nexus/nexus.log` crece indefinidamente).
 - Hot-plug de teclados nuevos para `evdev_stack_watcher.py` (detecta dispositivos solo al arrancar).
 - Fuente serif de Storem no siempre se aplica (limitación de Qt con el selector `*{font-family}` en QSS) — cosmético.
+
+## 2026-08-24 (cuarta vuelta) — Animaciones
+
+Manuel pidió movimiento sutil, estilo apps premium (Paste/Raycast), sin exagerar. Regla aplicada: duraciones cortas (bajo ~200ms — más lento que eso se siente lento, no premium), y nada de animación a nivel de ventana completa salvo que se demuestre segura.
+
+### Lo que se intentó y no funcionó (dos límites reales de plataforma, no supuestos)
+
+1. **`QWidget.windowOpacity()`** para hacer fade de la ventana completa al abrir/cerrar: el plugin QPA de Wayland de Qt en este sistema **no lo soporta en absoluto** — cada frame de la animación imprimía `"This plugin does not support setting window opacity"` y no había ningún efecto visual. Confirmado en vivo.
+2. **`QGraphicsOpacityEffect` aplicado directamente a la ventana de nivel superior** (el workaround típico cuando `windowOpacity` no está disponible): renderizaba la ventana **completamente negra** — confirmado con captura de pantalla real. Aplicar un `QGraphicsEffect` a un widget top-level parece no ser seguro con este plugin QPA/Qt 6.11 concreto.
+
+**Decisión**: no forzar ninguna de las dos. `MainWindow.fade_hide()` / `StackWindow.fade_hide()` existen como métodos con nombre (en vez de `.hide()` suelto en cada sitio) para que, si en el futuro se prueba una tercera vía más segura (por ejemplo animar un widget contenedor interno en vez de la ventana misma), solo haya que cambiarla en un lugar. Por ahora son idénticos a `.hide()` — mostrar/esconder ventana sigue siendo instantáneo, que es preferible a una animación rota o que ensucia el log.
+
+### Lo que sí se implementó y es seguro
+
+- **Elevación suave en hover de cada fila del historial y del Stack** (`row_widget.py`): un `QGraphicsDropShadowEffect` con `blurRadius` animado de 0 a 16px (140ms, `OutCubic`) al entrar el mouse, y de vuelta a 0 al salir. A diferencia del caso anterior, este efecto se aplica a un **widget hijo** dentro de la lista (no a la ventana de nivel superior), que es el uso estándar y bien soportado de `QGraphicsEffect` en Qt — no se observó el problema de renderizado negro. Empieza invisible (alpha 0) para no dejar una sombra fija cuando el mouse no está encima.
+- El hover de fondo/borde (ya existente, vía QSS) se mantiene instantáneo a propósito — es el único elemento de la fila que cambia de color, así que no compite visualmente con la sombra.
+
+### Pendiente de tu confirmación
+
+No pude verificar visualmente el hover de las filas con una captura remota (necesitaría posicionar el cursor exactamente sobre una fila, y no tengo coordenadas de pantalla reales desde SSH). Pásale el mouse por encima de un elemento del historial o del Stack y dime si se ve bien la elevación sutil.

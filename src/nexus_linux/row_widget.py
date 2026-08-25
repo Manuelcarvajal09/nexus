@@ -2,9 +2,9 @@
 MainWindow's history list and StackWindow's collection list so they share
 one visual language instead of each hand-rolling QListWidgetItem text."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from . import styles
 
@@ -86,6 +86,19 @@ class ClipRowWidget(QWidget):
             pin.setStyleSheet("background: transparent; font-size: 12px;")
             root.addWidget(pin)
 
+        # Soft elevation on hover -- a still shadow would just look like a
+        # design mistake sitting there permanently, so it starts invisible
+        # (blurRadius 0) and only animates in on enterEvent. This is the one
+        # place in the row that touches motion at all; everything else
+        # (background/border) is instant QSS, deliberately -- see
+        # animations.py for why window-level motion stays opacity-only, the
+        # same "don't animate more than helps" reasoning applies here.
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setColor(QColor(0, 0, 0, 0))
+        self._shadow.setBlurRadius(0)
+        self._shadow.setOffset(0, 3)
+        self.setGraphicsEffect(self._shadow)
+
     def set_selected(self, selected: bool) -> None:
         self.setProperty("selected", "true" if selected else "false")
         self.style().unpolish(self)
@@ -95,12 +108,24 @@ class ClipRowWidget(QWidget):
         self.style().unpolish(self)
         self.style().polish(self)
 
+    def _animate_shadow(self, hovered: bool) -> None:
+        blur_anim = QPropertyAnimation(self._shadow, b"blurRadius", self)
+        blur_anim.setDuration(140)
+        blur_anim.setStartValue(self._shadow.blurRadius())
+        blur_anim.setEndValue(16 if hovered else 0)
+        blur_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        blur_anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+        self._shadow.setColor(QColor(0, 0, 0, 90 if hovered else 0))
+        self._shadow_anim = blur_anim
+
     def enterEvent(self, event) -> None:
         self.setProperty("hovered", "true")
         self._repolish()
+        self._animate_shadow(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self.setProperty("hovered", "false")
         self._repolish()
+        self._animate_shadow(False)
         super().leaveEvent(event)

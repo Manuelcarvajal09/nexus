@@ -162,7 +162,7 @@ class StackWindow(QWidget):
         self._stack.paste_next_and_advance()
         self.refresh()
         if not self.has_pending_items():
-            self.hide()  # matches PasteStackView.consumeAfterPaste(): closes once empty
+            self.fade_hide()  # matches PasteStackView.consumeAfterPaste(): closes once empty
 
     def _selected_item_id(self):
         current = self._list.currentItem()
@@ -187,7 +187,7 @@ class StackWindow(QWidget):
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
-            self.hide()
+            self.fade_hide()
             return
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             item_id = self._selected_item_id()
@@ -202,3 +202,8 @@ class StackWindow(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def fade_hide(self) -> None:
+        # Not animated -- see MainWindow.fade_hide()'s comment and
+        # MIGRATION_LINUX.md, "Animaciones".
+        self.hide()

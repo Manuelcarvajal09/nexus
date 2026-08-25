@@ -159,7 +159,7 @@ class MainWindow(QWidget):
         if item is None:
             return
         self._paste.paste(item, synthesize=True)
-        self.hide()
+        self.fade_hide()
 
     def _on_list_selection_changed(self, current: QListWidgetItem, previous: QListWidgetItem) -> None:
         if previous is not None:
@@ -274,7 +274,7 @@ class MainWindow(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
-            self.hide()
+            self.fade_hide()
             return
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             item = self._selected_item()
@@ -290,3 +290,13 @@ class MainWindow(QWidget):
         self.raise_()
         self.activateWindow()
         self._search.setFocus()
+
+    def fade_hide(self) -> None:
+        # Not actually animated -- see MIGRATION_LINUX.md, "Animaciones":
+        # both QWidget.windowOpacity() and QGraphicsOpacityEffect applied to
+        # a top-level window failed on this Qt/Wayland combination (the
+        # latter renders solid black). Named fade_hide() rather than plain
+        # .hide() at every call site so a future, safer approach (fading an
+        # inner content wrapper instead of the window itself) has one place
+        # to change instead of several.
+        self.hide()

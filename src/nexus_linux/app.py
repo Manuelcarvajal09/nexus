@@ -96,7 +96,7 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
             log.info("Ctrl+V real detectado -> consumido del Stack: #%s", item.id if item else None)
             stack_window.refresh()
             if not stack_window.has_pending_items():
-                stack_window.hide()
+                stack_window.fade_hide()
 
     watcher.paste_detected.connect(on_real_paste_detected)
     if watcher.start():
@@ -170,12 +170,12 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
             log.info("Atajo global disparado: %s", action_id)
             if action_id == "toggle-stack":
                 if stack_window.isVisible():
-                    stack_window.hide()
+                    stack_window.fade_hide()
                 else:
                     stack_window.show_and_focus()
             elif action_id == "toggle-main-panel":
                 if window.isVisible():
-                    window.hide()
+                    window.fade_hide()
                 else:
                     window.show_and_focus()
 
