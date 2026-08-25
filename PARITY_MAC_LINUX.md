@@ -10,8 +10,8 @@ Estados: `OK` (paridad real) · `PARCIAL` (existe pero con diferencias) · `FALT
 | Captura texto/URL/imagen/archivo | Sí | Sí | OK | Vía `wl-paste --watch` en vez de `NSPasteboard` polling |
 | Búsqueda en historial | Sí | Sí | OK | LIKE simple; el original tampoco usa full-text search |
 | Pinboards (tableros con nombre/color/emoji) | Sí | Sí | OK | Muchos-a-muchos real, exentos de retención, igual que el original |
-| Pinboards: reordenar | Sí (drag) | Sí (botones) | PARCIAL | Sin drag-and-drop, con "Mover arriba/abajo" |
-| Pinboards: editor de color completo (20 colores) | Sí | No | PARCIAL | Solo lista de emojis sugeridos por ahora |
+| Pinboards: reordenar | Sí (drag) | Sí (drag real + botones) | OK | 2026-08-24: `QAbstractItemView.InternalMove` + persistencia (`reorder_pinboards`); "Historial" no se puede arrastrar ni desplazar de la posición 0 |
+| Pinboards: editor de color completo (20 colores) | Sí | Sí | OK | 2026-08-24: `PinboardIconEditor` — mismo grid de 20 colores del original + selector emoji, con toggle igual que `IconMode` |
 | Pinboards: arrastrar clip a un tablero | Sí (drag) | No | PARCIAL | Se usa botón/menú "Agregar a pinboard" en su lugar |
 | Favoritos | — | — | NO APLICA | El original no tiene "favoritos" separado de pinboards; es el mismo concepto |
 | Nexus Stack: recolectar mientras está abierto | Sí | Sí | OK | |
@@ -33,11 +33,11 @@ Estados: `OK` (paridad real) · `PARCIAL` (existe pero con diferencias) · `FALT
 | Editar clip | No (Nexus tampoco lo hace en macOS) | No | NO APLICA | |
 | Eliminar clip | Sí | Sí | OK | |
 | Persistencia | Core Data → SQLite | SQLite directo | OK | |
-| Preferencias (tema, launch at login, hotkeys) | Sí (`UserDefaults`) | Parcial | PARCIAL | Ver "Temas" abajo; autostart sí existe (XDG), editor de atajos in-app no |
+| Preferencias (tema, launch at login, hotkeys) | Sí (`UserDefaults`) | Parcial | PARCIAL | Tema: OK (ver fila propia). Autostart: OK (XDG). Editor de atajos in-app: no existe — se configuran vía código, no hay UI de preferencias todavía |
 | Autostart | Sí (`SMAppService`) | Sí (XDG autostart) | OK | |
 | Instancia única | Sí | Sí | OK | Un solo proceso + servicio D-Bus con nombre reservado |
 | Base de datos / metadata | Core Data | SQLite | OK | |
-| Temas (5 temas conmutables: Liquid Glass, Minimalista, Material3, Storem, Tech Neon) | Sí | No | FALTA | Linux usa un único tema fijo adaptado de "Material 3 Expressive" (midnight teal); sin selector de tema todavía |
+| Temas conmutables (original: Liquid Glass, Minimalista, Material3, Storem, Tech Neon) | Sí (5) | Sí (4) | OK | 2026-08-24: `styles.py` reescrito como sistema multi-tema (dataclass `Theme` + `PRESETS`), selector en el menú de la bandeja ("Tema"), persistido en `theme.json`, aplicado a nivel de `QApplication` (cambia en vivo, sin reiniciar). Liquid Glass se omite deliberadamente — blur real no tiene equivalente en Qt Widgets sin pelear con KWin por ventana. Storem usa Noto Serif, Tech Neon usa Noto Sans Mono (verificado visualmente); la fuente de Storem no siempre se aplica por una limitación conocida de Qt con el selector `*{font-family}` en QSS — cosmético, no funcional |
 | Preview de URL (título, dominio, favicon, OG image) | Sí | No | FALTA | Ver Prioridad 4 — pendiente de esta sesión, documentado abajo |
 | Preview de YouTube (thumbnail, título) | Sí | No | FALTA | Idem |
 | Imágenes / screenshots | Sí | Sí | OK | Captura y preview en miniatura ya funcionan |
@@ -69,7 +69,7 @@ Esto no borra tu historial de Klipper ni rompe nada más — solo deja de monito
 
 ## Resumen numérico
 
-- **OK**: 24 funciones con paridad real.
-- **PARCIAL**: 9 (mayormente simplificaciones documentadas de UI, no pérdida de función real).
-- **FALTA**: 8 (principalmente previews de URL/YouTube — Prioridad 4 pendiente — y temas conmutables).
-- **BLOQUEADO POR PLATAFORMA**: 1 (consumo automático del Stack por monitor global de teclado; con aproximación funcional equivalente).
+- **OK**: 28 funciones con paridad real (+4 desde la vuelta anterior: reordenar pinboards por drag real, editor de color completo, temas conmutables).
+- **PARCIAL**: 6 (mayormente simplificaciones documentadas de UI, no pérdida de función real).
+- **FALTA**: 6 (previews de URL/YouTube — Prioridad 4, sigue pendiente — y HTML/Rich Text).
+- **BLOQUEADO POR PLATAFORMA**: 1 (consumo automático del Stack por monitor global de teclado; con aproximación funcional equivalente, y auto-avance real disponible vía `evdev_stack_watcher.py` una vez Manuel active el grupo `input`).

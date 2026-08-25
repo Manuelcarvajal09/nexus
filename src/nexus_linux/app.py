@@ -20,7 +20,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import dbus_service, paths
+from . import dbus_service, paths, styles
 from .clipboard_monitor import ClipboardMonitor
 from .evdev_stack_watcher import EvdevStackWatcher
 from .global_shortcuts import GlobalShortcuts
@@ -94,6 +94,28 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
     stack_action = menu.addAction("Nexus Stack")
     stack_action.triggered.connect(stack_window.show_and_focus)
     menu.addSeparator()
+
+    theme_menu = menu.addMenu("Tema")
+    theme_actions = {}
+
+    def apply_theme(key: str) -> None:
+        styles.set_active_theme(key)
+        styles.clear_icon_cache()
+        app.setStyleSheet(styles.qss())
+        for action, action_key in theme_actions.items():
+            action.setChecked(action_key == key)
+        window.refresh()
+        stack_window.refresh()
+        window.refresh_sidebar_icons()
+
+    for theme_key, theme_label in styles.theme_choices():
+        theme_action = theme_menu.addAction(theme_label)
+        theme_action.setCheckable(True)
+        theme_action.setChecked(theme_key == styles.active_theme().key)
+        theme_action.triggered.connect(lambda _checked, k=theme_key: apply_theme(k))
+        theme_actions[theme_action] = theme_key
+
+    menu.addSeparator()
     quit_action = menu.addAction("Salir")
     quit_action.triggered.connect(app.quit)
     tray.setContextMenu(menu)
@@ -166,6 +188,12 @@ def main() -> int:
 
     if "Inter" in QFontDatabase.families():
         app.setFont(QFont("Inter", 10))
+
+    # Applied once, at the QApplication level, rather than per-window: Qt
+    # automatically re-polishes every existing widget when this changes, so
+    # switching themes later (see the tray "Tema" menu) is just calling this
+    # again -- no need to track every open window to restyle it by hand.
+    app.setStyleSheet(styles.qss())
 
     loop = qasync.QEventLoop(app)
     asyncio.set_event_loop(loop)

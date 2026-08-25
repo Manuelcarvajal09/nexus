@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import styles
 from .row_widget import ClipRowWidget
 from .stack import ClipStack
 
@@ -102,7 +101,6 @@ class StackWindow(QWidget):
         self._paste_next_btn.clicked.connect(self.advance)
         root.addWidget(self._paste_next_btn)
 
-        self.setStyleSheet(styles.QSS)
         self.refresh()
 
     def is_collecting(self) -> bool:
@@ -152,7 +150,8 @@ class StackWindow(QWidget):
         self._stack.reversed_order = not self._stack.reversed_order
         self._order_btn.setText("LIFO" if self._stack.reversed_order else "FIFO")
         self._order_btn.setObjectName("toggleActive" if self._stack.reversed_order else "")
-        self._order_btn.setStyleSheet(styles.QSS)
+        self._order_btn.style().unpolish(self._order_btn)
+        self._order_btn.style().polish(self._order_btn)
         self._stack.arm_next()  # flipping order changes which item is "next"
         self.refresh()
 

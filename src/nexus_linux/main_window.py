@@ -7,7 +7,7 @@ visual parity)."""
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import styles
 from .paste_service import PasteService
 from .pinboard_sidebar import PinboardSidebar
 from .row_widget import ClipRowWidget
@@ -105,13 +104,18 @@ class MainWindow(QWidget):
 
         outer.addLayout(content, stretch=1)
 
-        self.setStyleSheet(styles.QSS)
         self.refresh()
 
     def _on_board_selected(self, board) -> None:
         self._current_pinboard_id = board.id if board is not None else None
         self._title.setText(board.display_name if board is not None else "Historial")
         self.refresh()
+
+    def refresh_sidebar_icons(self) -> None:
+        """Re-renders the sidebar's theme-tinted icons (its "Historial" row
+        icon) after a theme switch; pinboard rows keep their own per-board
+        colors, unaffected by theme."""
+        self._sidebar.refresh()
 
     def refresh(self) -> None:
         query = self._search.text().strip()

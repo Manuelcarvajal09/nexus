@@ -1,98 +1,234 @@
-"""Visual theme, adapted from Nexus's Material 3 Expressive ("midnight teal")
-theme -- see Nexus-original/Nexus/Views/Themes/Material3Theme.swift.
+"""Multi-theme visual system, adapted from Nexus's ThemeSpec/ThemeManager
+(Models/Theme.swift, Services/ThemeManager.swift, Views/Themes/*.swift).
 
-Chosen over the macOS-default Liquid Glass theme because true backdrop blur
-("ultraThinMaterial") has no equivalent in Qt Widgets without fighting KWin's
-blur effect per-window; midnight teal is a flat/glow theme that translates
-directly to QSS + QGraphicsDropShadowEffect and was already designed to look
-right always-dark, matching how most KDE/Wayland desktops run.
+The original ships 5 themes: Liquid Glass (default), Minimalista, Material 3
+Expressive ("midnight teal"), Storem, Tech Neon. Liquid Glass is skipped here
+-- true backdrop blur ("ultraThinMaterial") has no equivalent in Qt Widgets
+without fighting KWin's blur effect per-window -- the other four are real,
+selectable palettes (Theme dataclass + PRESETS below), matching the
+original's actual hex values, fonts, and radii where they translate to Qt
+(QSS has no per-card variable corner radii or ambient glow the way SwiftUI
+does, so those go through apply_glow()/apply_card_shadow() instead).
 
-2026-08-24 design pass: Inter (confirmed installed on Erwin, the closest
-open alternative to San Francisco) replaces the Qt default UI font, kind
-badges use recolored KDE Breeze icons instead of emoji for a more
-"native app" feel, and list rows became real QWidget rows (row_widget.py)
-instead of plain QListWidgetItem text so spacing/hierarchy can match a
-polished macOS list (icon chip, title, muted metadata line)."""
+Current theme is persisted in paths.CONFIG_DIR / "theme.json" and switched
+from the tray menu (see app.py); qss() is applied at the QApplication level
+so every window updates the instant it changes, no per-widget bookkeeping."""
+
+import json
+from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QWidget
 
-BG = "#0A0F1A"
-BG_ELEVATED = "#0D141F"
-CARD_BG = "#111B28"
-CARD_BG_HOVER = "#16222F"
-CARD_BORDER = "rgba(126, 247, 230, 0.16)"
-CARD_BORDER_HOVER = "rgba(126, 247, 230, 0.38)"
-ACCENT = "#00E6F0"
-ACCENT_DIM = "rgba(0, 230, 240, 0.14)"
-SECONDARY = "#7EF7E6"
-TEXT_PRIMARY = "#EEF6F7"
-TEXT_SECONDARY = "#8CA3AA"
-TEXT_TERTIARY = "#5D717A"
-DANGER = "#FF7A7A"
+from . import paths
 
-RADIUS_PANEL = 18
-RADIUS_CARD = 12
-RADIUS_CHIP = 9
+
+@dataclass(frozen=True)
+class Theme:
+    key: str
+    display_name: str
+    bg: str
+    bg_elevated: str
+    card_bg: str
+    card_bg_hover: str
+    card_border: str
+    card_border_hover: str
+    accent: str
+    accent_dim: str
+    accent_ink: str  # text color painted ON TOP of a solid accent fill
+    secondary: str
+    text_primary: str
+    text_secondary: str
+    text_tertiary: str
+    danger: str
+    font_family: str
+    radius_panel: int
+    radius_card: int
+    radius_chip: int
+    glow: bool = False
+
+
+PRESETS: dict[str, Theme] = {
+    "midnight_teal": Theme(
+        key="midnight_teal",
+        display_name="Material 3 (midnight teal)",
+        bg="#0A0F1A", bg_elevated="#0D141F",
+        card_bg="#111B28", card_bg_hover="#16222F",
+        card_border="rgba(126, 247, 230, 0.16)", card_border_hover="rgba(126, 247, 230, 0.38)",
+        accent="#00E6F0", accent_dim="rgba(0, 230, 240, 0.14)", accent_ink="#001416",
+        secondary="#7EF7E6",
+        text_primary="#EEF6F7", text_secondary="#8CA3AA", text_tertiary="#5D717A",
+        danger="#FF7A7A",
+        font_family='"Inter", "Inter Display", "Cantarell", -apple-system, sans-serif',
+        radius_panel=18, radius_card=12, radius_chip=9,
+        glow=True,
+    ),
+    "minimalist": Theme(
+        key="minimalist",
+        display_name="Minimalista",
+        bg="#1A1A1A", bg_elevated="#202020",
+        card_bg="#242424", card_bg_hover="#2C2C2C",
+        card_border="rgba(255, 255, 255, 0.08)", card_border_hover="rgba(255, 255, 255, 0.18)",
+        accent="#DDDDDD", accent_dim="rgba(221, 221, 221, 0.12)", accent_ink="#1A1A1A",
+        secondary="#FFFFFF",
+        text_primary="#EAEAEA", text_secondary="#9A9A9A", text_tertiary="#6B6B6B",
+        danger="#E5796B",
+        font_family='"Inter", "Cantarell", -apple-system, sans-serif',
+        radius_panel=10, radius_card=8, radius_chip=6,
+        glow=False,
+    ),
+    "storem": Theme(
+        key="storem",
+        display_name="Storem",
+        bg="#080807", bg_elevated="#0D0D0B",
+        card_bg="#121210", card_bg_hover="#191916",
+        card_border="rgba(184, 148, 60, 0.45)", card_border_hover="rgba(216, 178, 115, 0.7)",
+        accent="#D8B273", accent_dim="rgba(216, 178, 115, 0.14)", accent_ink="#1A1408",
+        secondary="#B8943C",
+        text_primary="#EDE6D6", text_secondary="#9A917C", text_tertiary="#6B6555",
+        danger="#C97B6A",
+        font_family='"Noto Serif", "Georgia", serif',
+        radius_panel=12, radius_card=10, radius_chip=8,
+        glow=False,
+    ),
+    "tech_neon": Theme(
+        key="tech_neon",
+        display_name="Tech Neon",
+        bg="#0A0E27", bg_elevated="#0D1230",
+        card_bg="#101540", card_bg_hover="#161C4E",
+        card_border="rgba(0, 255, 255, 0.6)", card_border_hover="rgba(255, 0, 255, 0.55)",
+        accent="#00FFFF", accent_dim="rgba(0, 255, 255, 0.16)", accent_ink="#001414",
+        secondary="#FF00FF",
+        text_primary="#D9FDFF", text_secondary="rgba(217, 253, 255, 0.75)", text_tertiary="rgba(217, 253, 255, 0.5)",
+        danger="#FF5C8A",
+        font_family='"Noto Sans Mono", "JetBrains Mono", monospace',
+        radius_panel=6, radius_card=6, radius_chip=6,
+        glow=True,
+    ),
+}
+
+DEFAULT_THEME = "midnight_teal"
+_THEME_FILE = None  # resolved lazily so tests/imports don't touch disk
+
+
+def _theme_file():
+    global _THEME_FILE
+    if _THEME_FILE is None:
+        paths.ensure_dirs()
+        _THEME_FILE = paths.CONFIG_DIR / "theme.json"
+    return _THEME_FILE
+
+
+def _load_theme_key() -> str:
+    f = _theme_file()
+    if f.exists():
+        try:
+            key = json.loads(f.read_text()).get("theme")
+            if key in PRESETS:
+                return key
+        except (json.JSONDecodeError, OSError):
+            pass
+    return DEFAULT_THEME
+
+
+_active_key = _load_theme_key()
+
+
+def active_theme() -> Theme:
+    return PRESETS[_active_key]
+
+
+def set_active_theme(key: str) -> None:
+    global _active_key
+    if key not in PRESETS:
+        return
+    _active_key = key
+    try:
+        _theme_file().write_text(json.dumps({"theme": key}))
+    except OSError:
+        pass
+
+
+def theme_choices() -> list[tuple[str, str]]:
+    """(key, display_name) pairs in a stable, deliberate order."""
+    order = ["midnight_teal", "minimalist", "storem", "tech_neon"]
+    return [(k, PRESETS[k].display_name) for k in order]
+
+
+# -- Back-compat module-level constants (kept for callers not yet migrated to
+# reading the active Theme object directly); refreshed by qss() every call so
+# they always reflect whichever theme is currently active. --
+BG = ""
+CARD_BG = ""
+ACCENT = ""
+ACCENT_DIM = ""
+TEXT_SECONDARY = ""
+TEXT_TERTIARY = ""
+
 RADIUS_BADGE = 17  # half of row_widget.BADGE_SIZE (34) -- a true circle chip
 
-FONT_FAMILY = '"Inter", "Inter Display", "Cantarell", -apple-system, sans-serif'
 
-QSS = f"""
+def qss() -> str:
+    t = active_theme()
+    global BG, CARD_BG, ACCENT, ACCENT_DIM, TEXT_SECONDARY, TEXT_TERTIARY
+    BG, CARD_BG, ACCENT, ACCENT_DIM = t.bg, t.card_bg, t.accent, t.accent_dim
+    TEXT_SECONDARY, TEXT_TERTIARY = t.text_secondary, t.text_tertiary
+
+    return f"""
 * {{
-    font-family: {FONT_FAMILY};
+    font-family: {t.font_family};
 }}
 
 QWidget {{
-    background-color: {BG};
-    color: {TEXT_PRIMARY};
+    background-color: {t.bg};
+    color: {t.text_primary};
     font-size: 13px;
 }}
 
 QWidget#panelRoot {{
-    background-color: {BG};
-    border-radius: {RADIUS_PANEL}px;
+    background-color: {t.bg};
+    border-radius: {t.radius_panel}px;
 }}
 
 QLabel#title {{
     font-size: 19px;
     font-weight: 600;
     letter-spacing: -0.2px;
-    color: {TEXT_PRIMARY};
+    color: {t.text_primary};
 }}
 
 QLabel#subtitle {{
-    color: {TEXT_SECONDARY};
+    color: {t.text_secondary};
     font-size: 11.5px;
 }}
 
 QLabel#rowTitle {{
-    color: {TEXT_PRIMARY};
+    color: {t.text_primary};
     font-size: 13px;
     font-weight: 500;
     background: transparent;
 }}
 
 QLabel#rowMeta {{
-    color: {TEXT_TERTIARY};
+    color: {t.text_tertiary};
     font-size: 10.5px;
     background: transparent;
 }}
 
 QLineEdit {{
-    background-color: {CARD_BG};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_CHIP}px;
+    background-color: {t.card_bg};
+    border: 1px solid {t.card_border};
+    border-radius: {t.radius_chip}px;
     padding: 9px 13px;
-    color: {TEXT_PRIMARY};
-    selection-background-color: {ACCENT_DIM};
+    color: {t.text_primary};
+    selection-background-color: {t.accent_dim};
     font-size: 13px;
 }}
 
 QLineEdit:focus {{
-    border: 1px solid {ACCENT};
-    background-color: {BG_ELEVATED};
+    border: 1px solid {t.accent};
+    background-color: {t.bg_elevated};
 }}
 
 QListWidget {{
@@ -104,7 +240,7 @@ QListWidget {{
 QListWidget::item {{
     background-color: transparent;
     border: none;
-    border-radius: {RADIUS_CARD}px;
+    border-radius: {t.radius_card}px;
     padding: 0px;
     margin: 3px 1px;
 }}
@@ -114,115 +250,115 @@ QListWidget::item:selected {{
 }}
 
 QWidget#clipRow {{
-    background-color: {CARD_BG};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_CARD}px;
+    background-color: {t.card_bg};
+    border: 1px solid {t.card_border};
+    border-radius: {t.radius_card}px;
 }}
 
 QWidget#clipRow[selected="true"] {{
-    background-color: {ACCENT_DIM};
-    border: 1px solid {ACCENT};
+    background-color: {t.accent_dim};
+    border: 1px solid {t.accent};
 }}
 
 QWidget#iconBadge {{
-    background-color: rgba(0, 230, 240, 0.16);
-    border: 1px solid rgba(126, 247, 230, 0.18);
+    background-color: {t.accent_dim};
+    border: 1px solid {t.card_border};
     border-radius: {RADIUS_BADGE}px;
 }}
 
 QListWidget#sidebarList::item {{
     background-color: transparent;
     border: none;
-    border-radius: {RADIUS_CHIP}px;
+    border-radius: {t.radius_chip}px;
     padding: 7px 9px;
     margin: 1px 0;
-    color: {TEXT_SECONDARY};
+    color: {t.text_secondary};
     font-size: 12.5px;
 }}
 
 QListWidget#sidebarList::item:hover {{
-    background-color: {CARD_BG_HOVER};
+    background-color: {t.card_bg_hover};
     border: none;
 }}
 
 QListWidget#sidebarList::item:selected {{
-    background-color: {ACCENT_DIM};
+    background-color: {t.accent_dim};
     border: none;
-    color: {ACCENT};
+    color: {t.accent};
     font-weight: 600;
 }}
 
 QPushButton {{
-    background-color: {CARD_BG};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_CHIP}px;
+    background-color: {t.card_bg};
+    border: 1px solid {t.card_border};
+    border-radius: {t.radius_chip}px;
     padding: 8px 16px;
-    color: {TEXT_PRIMARY};
+    color: {t.text_primary};
     font-size: 12.5px;
     font-weight: 500;
 }}
 
 QPushButton:hover {{
-    background-color: {CARD_BG_HOVER};
-    border: 1px solid {CARD_BORDER_HOVER};
+    background-color: {t.card_bg_hover};
+    border: 1px solid {t.card_border_hover};
 }}
 
 QPushButton:pressed {{
-    background-color: {ACCENT_DIM};
+    background-color: {t.accent_dim};
 }}
 
 QPushButton#primary {{
-    background-color: {ACCENT};
-    color: #001416;
+    background-color: {t.accent};
+    color: {t.accent_ink};
     border: none;
     font-weight: 600;
     padding: 10px 18px;
 }}
 
 QPushButton#primary:hover {{
-    background-color: {SECONDARY};
+    background-color: {t.secondary};
 }}
 
 QPushButton#primary:disabled {{
-    background-color: {CARD_BG};
-    color: {TEXT_TERTIARY};
+    background-color: {t.card_bg};
+    color: {t.text_tertiary};
 }}
 
 QPushButton#danger {{
-    color: {DANGER};
-    border-color: rgba(255, 122, 122, 0.3);
+    color: {t.danger};
+    border-color: {t.card_border};
 }}
 
 QPushButton#danger:hover {{
-    background-color: rgba(255, 122, 122, 0.1);
-    border-color: rgba(255, 122, 122, 0.5);
+    background-color: {t.accent_dim};
+    border-color: {t.card_border_hover};
 }}
 
 QPushButton#flat {{
     background-color: transparent;
     border: none;
-    color: {TEXT_SECONDARY};
+    color: {t.text_secondary};
     font-weight: 500;
 }}
 
 QPushButton#flat:hover {{
-    color: {TEXT_PRIMARY};
-    background-color: {CARD_BG_HOVER};
+    color: {t.text_primary};
+    background-color: {t.card_bg_hover};
 }}
 
 QPushButton#toggleActive {{
-    background-color: {ACCENT_DIM};
-    border: 1px solid {ACCENT};
-    color: {ACCENT};
+    background-color: {t.accent_dim};
+    border: 1px solid {t.accent};
+    color: {t.accent};
     font-weight: 600;
 }}
 
 QMenu {{
-    background-color: {CARD_BG};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_CHIP}px;
+    background-color: {t.card_bg};
+    border: 1px solid {t.card_border};
+    border-radius: {t.radius_chip}px;
     padding: 6px;
-    color: {TEXT_PRIMARY};
+    color: {t.text_primary};
 }}
 
 QMenu::item {{
@@ -233,13 +369,18 @@ QMenu::item {{
 
 QMenu::separator {{
     height: 1px;
-    background: {CARD_BORDER};
+    background: {t.card_border};
     margin: 6px 4px;
 }}
 
 QMenu::item:selected {{
-    background-color: {ACCENT_DIM};
-    color: {ACCENT};
+    background-color: {t.accent_dim};
+    color: {t.accent};
+}}
+
+QMenu::item:checked {{
+    color: {t.accent};
+    font-weight: 600;
 }}
 
 QScrollBar:vertical {{
@@ -249,13 +390,13 @@ QScrollBar:vertical {{
 }}
 
 QScrollBar::handle:vertical {{
-    background: {CARD_BORDER_HOVER};
+    background: {t.card_border_hover};
     border-radius: 4px;
     min-height: 28px;
 }}
 
 QScrollBar::handle:vertical:hover {{
-    background: {ACCENT};
+    background: {t.accent};
 }}
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
@@ -263,8 +404,8 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
 }}
 
 QLabel#badge {{
-    background-color: {ACCENT_DIM};
-    color: {ACCENT};
+    background-color: {t.accent_dim};
+    color: {t.accent};
     border-radius: 7px;
     padding: 2px 8px;
     font-size: 10.5px;
@@ -272,19 +413,23 @@ QLabel#badge {{
 }}
 
 QLabel#emptyState {{
-    color: {TEXT_SECONDARY};
+    color: {t.text_secondary};
     font-size: 13px;
 }}
 """
 
+
 _icon_cache: dict[tuple[str, str, int], QIcon] = {}
 
 
-def icon(name: str, color: str = TEXT_SECONDARY, size: int = 16) -> QIcon:
+def icon(name: str, color: str | None = None, size: int = 16) -> QIcon:
     """A KDE Breeze icon recolored to fit the theme -- native-feeling glyphs
     (matching what the user already sees everywhere else in Plasma) instead
     of emoji, tinted so they read correctly on the always-dark background
-    regardless of which icon theme/light-dark variant the desktop is set to."""
+    regardless of which icon theme/light-dark variant the desktop is set to.
+    color defaults to the active theme's secondary text color."""
+    if color is None:
+        color = active_theme().text_secondary
     key = (name, color, size)
     if key in _icon_cache:
         return _icon_cache[key]
@@ -308,6 +453,12 @@ def icon(name: str, color: str = TEXT_SECONDARY, size: int = 16) -> QIcon:
     return result
 
 
+def clear_icon_cache() -> None:
+    """Call after switching themes -- cached icons were tinted with the
+    previous theme's colors and QIcon has no way to re-tint in place."""
+    _icon_cache.clear()
+
+
 KIND_ICON_NAMES = {
     "text": "text-x-generic",
     "url": "link",
@@ -316,13 +467,17 @@ KIND_ICON_NAMES = {
 }
 
 
-def kind_icon(kind: str, color: str = ACCENT, size: int = 17) -> QIcon:
+def kind_icon(kind: str, color: str | None = None, size: int = 17) -> QIcon:
+    if color is None:
+        color = active_theme().accent
     return icon(KIND_ICON_NAMES.get(kind, "text-x-generic"), color, size)
 
 
-def apply_glow(widget: QWidget, color: str = ACCENT, radius: int = 18, opacity: int = 120) -> None:
+def apply_glow(widget: QWidget, color: str | None = None, radius: int = 18, opacity: int = 120) -> None:
     """Mirrors ThemeSpec.glow on ClipItemCard -- a soft ambient glow, applied
     via QGraphicsDropShadowEffect since QSS has no box-shadow equivalent."""
+    if color is None:
+        color = active_theme().accent
     effect = QGraphicsDropShadowEffect(widget)
     qcolor = QColor(color)
     qcolor.setAlpha(opacity)

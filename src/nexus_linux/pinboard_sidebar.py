@@ -1,13 +1,16 @@
 """Sidebar mirroring PinboardSidebar.swift: "Historial" (all items) plus a
 list of named/colored/emoji boards. Selecting a board filters the main list;
-right-click to rename/change icon or delete. New boards are created via a
-"+" button (a simple QInputDialog stands in for the original's popover
-editor -- drag-and-drop reordering and a full color/emoji picker are not
-replicated here, kept as a documented simplification in MIGRATION_LINUX.md)."""
+right-click to rename/change icon/reorder/delete, or drag a board row to
+reorder directly (matching the original's onDrag/onDrop reorder -- the "Mover
+arriba/abajo" menu actions stay too, as a keyboard-free-mouse-only alternative).
+New boards are created via a "+" button (a QInputDialog stands in for the
+original's popover editor for naming; PinboardIconEditor covers the
+emoji/color picker)."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -20,7 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import styles
-from .storage import Pinboard, StorageService, SUGGESTED_EMOJI
+from .pinboard_editor import PinboardIconEditor
+from .storage import Pinboard, StorageService
 
 HISTORY_ROW_ID = -1
 
@@ -59,6 +63,11 @@ class PinboardSidebar(QWidget):
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
         self._list.currentItemChanged.connect(self._on_selection_changed)
+        # Drag-and-drop reorder (mirrors the original's onDrag/onDrop on
+        # PinboardSidebar rows); "Historial" opts out via its own item flags
+        # in refresh() so it can't be dragged or landed on.
+        self._list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self._list.model().rowsMoved.connect(self._on_rows_moved)
         root.addWidget(self._list, stretch=1)
 
         add_btn = QPushButton("+ Nuevo pinboard")
@@ -74,22 +83,48 @@ class PinboardSidebar(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        current = self._list.currentItem()
+        previous_row_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else HISTORY_ROW_ID
+
         self._list.blockSignals(True)
         self._list.clear()
 
-        history_item = QListWidgetItem(styles.icon("view-history", styles.TEXT_SECONDARY, 15), "Historial")
+        history_item = QListWidgetItem(styles.icon("view-history", size=15), "Historial")
         history_item.setData(Qt.ItemDataRole.UserRole, HISTORY_ROW_ID)
+        history_item.setFlags(history_item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
         self._list.addItem(history_item)
 
+        restored_row = 0
         for board in self._storage.list_pinboards():
             list_item = QListWidgetItem(board.display_name if board.emoji else f"  {board.name}")
             if not board.emoji:
                 list_item.setIcon(_color_dot(board.color_hex))
             list_item.setData(Qt.ItemDataRole.UserRole, board.id)
             self._list.addItem(list_item)
+            if board.id == previous_row_id:
+                restored_row = self._list.count() - 1
 
-        self._list.setCurrentRow(0)
+        self._list.setCurrentRow(restored_row)
         self._list.blockSignals(False)
+
+    def _on_rows_moved(self, *_args) -> None:
+        """Deferred via singleShot: rowsMoved fires while the view is still
+        mid-drop, so rebuilding the list (refresh()) synchronously here would
+        mutate the model out from under Qt's own drag-drop handling."""
+        QTimer.singleShot(0, self._persist_new_order)
+
+    def _persist_new_order(self) -> None:
+        """After a drag reorder: persist the new order (History excluded --
+        if it got dragged out of place too, this drops it from the persisted
+        list and refresh() below snaps it back to the top)."""
+        ordered_ids = []
+        for row in range(self._list.count()):
+            row_id = self._list.item(row).data(Qt.ItemDataRole.UserRole)
+            if row_id != HISTORY_ROW_ID:
+                ordered_ids.append(row_id)
+        self._storage.reorder_pinboards(ordered_ids)
+        self.refresh()
+        self.changed.emit()
 
     def _on_selection_changed(self, current: QListWidgetItem, _previous) -> None:
         if current is None:
@@ -119,10 +154,7 @@ class PinboardSidebar(QWidget):
 
         menu = QMenu(self)
         rename_action = menu.addAction("Renombrar…")
-        emoji_menu = menu.addMenu("Cambiar ícono")
-        emoji_actions = {}
-        for candidate in SUGGESTED_EMOJI:
-            emoji_actions[emoji_menu.addAction(candidate)] = candidate
+        icon_action = menu.addAction("Cambiar ícono…")
         menu.addSeparator()
         move_up_action = menu.addAction("Mover arriba")
         move_down_action = menu.addAction("Mover abajo")
@@ -137,10 +169,13 @@ class PinboardSidebar(QWidget):
                 self._storage.update_pinboard(row_id, name=new_name.strip())
                 self.refresh()
                 self.changed.emit()
-        elif chosen in emoji_actions:
-            self._storage.update_pinboard(row_id, emoji=emoji_actions[chosen])
-            self.refresh()
-            self.changed.emit()
+        elif chosen == icon_action:
+            board = self._storage.get_pinboard(row_id)
+            editor = PinboardIconEditor(board, self)
+            if editor.exec() == PinboardIconEditor.DialogCode.Accepted:
+                self._storage.update_pinboard(row_id, **editor.result_kwargs())
+                self.refresh()
+                self.changed.emit()
         elif chosen == move_up_action:
             self._storage.move_pinboard(row_id, -1)
             self.refresh()

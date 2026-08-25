@@ -222,6 +222,16 @@ class StorageService:
         )
         self._conn.commit()
 
+    def reorder_pinboards(self, ordered_ids: list[int]) -> None:
+        """Persists a full new order at once -- used after a drag-and-drop
+        reorder in the sidebar, as opposed to move_pinboard's single-step
+        swap for the "Mover arriba/abajo" menu actions."""
+        for index, pinboard_id in enumerate(ordered_ids):
+            self._conn.execute(
+                "UPDATE pinboards SET sort_order = ? WHERE id = ?", (index, pinboard_id)
+            )
+        self._conn.commit()
+
     def move_pinboard(self, pinboard_id: int, direction: int) -> None:
         """direction: -1 to move up (earlier), +1 to move down (later)."""
         boards = self.list_pinboards()
