@@ -7,7 +7,7 @@ visual parity)."""
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -71,8 +71,13 @@ class MainWindow(QWidget):
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Buscar en el historial…")
-        self._search.textChanged.connect(self.refresh)
+        self._search.textChanged.connect(self._on_search_text_changed)
         content.addWidget(self._search)
+
+        self._search_debounce = QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.setInterval(150)
+        self._search_debounce.timeout.connect(self.refresh)
 
         self._list = QListWidget()
         self._list.setSpacing(0)
@@ -83,7 +88,7 @@ class MainWindow(QWidget):
         self._list.currentItemChanged.connect(self._on_list_selection_changed)
         content.addWidget(self._list, stretch=1)
 
-        self._empty_label = QLabel("Tu historial está vacío. Copia algo para empezar.")
+        self._empty_label = QLabel()
         self._empty_label.setObjectName("emptyState")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setWordWrap(True)
@@ -130,9 +135,16 @@ class MainWindow(QWidget):
             self._list.setItemWidget(list_item, row)
 
         self._count_badge.setText(str(len(items)))
-        empty = len(items) == 0 and not query
+        empty = len(items) == 0
+        if empty and query:
+            self._empty_label.setText(f"Sin resultados para «{query}».")
+        elif empty:
+            self._empty_label.setText("Tu historial está vacío. Copia algo para empezar.")
         self._empty_label.setVisible(empty)
         self._list.setVisible(not empty)
+
+    def _on_search_text_changed(self) -> None:
+        self._search_debounce.start()
 
     def _selected_item(self) -> ClipItem | None:
         current = self._list.currentItem()

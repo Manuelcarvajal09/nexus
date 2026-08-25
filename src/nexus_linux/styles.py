@@ -255,6 +255,11 @@ QWidget#clipRow {{
     border-radius: {t.radius_card}px;
 }}
 
+QWidget#clipRow[hovered="true"] {{
+    background-color: {t.card_bg_hover};
+    border: 1px solid {t.card_border_hover};
+}}
+
 QWidget#clipRow[selected="true"] {{
     background-color: {t.accent_dim};
     border: 1px solid {t.accent};

@@ -32,15 +32,20 @@ WL_PASTE_BIN = shutil.which("wl-paste")
 
 
 class PasteService:
-    def __init__(self, on_write=None, on_synthetic_paste=None):
+    def __init__(self, on_write=None, on_synthetic_paste=None, on_paste_failed=None):
         """on_write: optional callback invoked right before writing to the
         clipboard, so callers can suppress the monitor from re-capturing it.
         on_synthetic_paste: optional callback invoked right before sending a
         synthetic Ctrl+V via ydotool, so EvdevStackWatcher can ignore the
         kernel-level keypress this itself generates (it's indistinguishable
-        from a real one at that layer)."""
+        from a real one at that layer).
+        on_paste_failed: optional callback invoked when a synthetic paste
+        could not be sent (ydotoold not running, etc). Without this, the item
+        still lands on the clipboard correctly but nothing tells the user why
+        it didn't also get typed -- a silent failure a polished app avoids."""
         self._on_write = on_write
         self._on_synthetic_paste = on_synthetic_paste
+        self._on_paste_failed = on_paste_failed
 
     def write_to_clipboard(self, item: ClipItem) -> bool:
         if WL_COPY_BIN is None:
@@ -99,6 +104,8 @@ class PasteService:
         """Sends Ctrl+V via ydotool. Returns False if ydotool/ydotoold is
         unavailable so callers can fall back to 'paste it yourself'."""
         if not YDOTOOL_BIN:
+            if self._on_paste_failed:
+                self._on_paste_failed("ydotool no está instalado")
             return False
         if self._on_synthetic_paste:
             self._on_synthetic_paste()
@@ -110,7 +117,9 @@ class PasteService:
                 capture_output=True,
             )
             return True
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
+            if self._on_paste_failed:
+                self._on_paste_failed(f"ydotool falló: {exc}")
             return False
 
     def paste(self, item: ClipItem, synthesize: bool = True) -> bool:

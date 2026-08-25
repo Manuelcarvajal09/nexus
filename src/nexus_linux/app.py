@@ -43,17 +43,47 @@ def _setup_logging() -> None:
     )
 
 
+def _install_exception_hook() -> None:
+    """PySide6's default behavior for an exception raised inside a Qt slot is
+    to print it to stderr and otherwise carry on silently -- for a background
+    app with no visible console, that's indistinguishable from the action
+    just quietly not working. Route it through logging (same file as
+    everything else) instead, so a bug leaves a real trace to debug from."""
+    log = logging.getLogger("nexus")
+
+    def handle(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        log.error("Excepción no manejada", exc_info=(exc_type, exc_value, exc_tb))
+
+    sys.excepthook = handle
+
+
 async def _run(app: QApplication, close_event: asyncio.Event) -> None:
     log = logging.getLogger("nexus")
 
     storage = StorageService()
     log.info("Storage abierto en %s", paths.DB_PATH)
 
+    tray_icon_path = RESOURCES_DIR / "nexus-tray.png"
+    tray = QSystemTrayIcon(QIcon(str(tray_icon_path)))
+    tray.setToolTip("Nexus")
+
+    def notify_paste_failed(reason: str) -> None:
+        log.warning("Paste sintético falló: %s", reason)
+        tray.showMessage(
+            "Nexus no pudo pegar",
+            "El elemento se copió al portapapeles, pero no se pudo escribir automáticamente. Pégalo con Ctrl+V.",
+            QSystemTrayIcon.MessageIcon.Warning, 4000,
+        )
+
     monitor = ClipboardMonitor(storage)
     watcher = EvdevStackWatcher()
     paste_service = PasteService(
         on_write=monitor.suppress_next_change,
         on_synthetic_paste=watcher.suppress_for,
+        on_paste_failed=notify_paste_failed,
     )
     window = MainWindow(storage, paste_service)
 
@@ -83,10 +113,6 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
             stack_window.add_capture(item)
 
     monitor.captured.connect(on_captured)
-
-    tray_icon_path = RESOURCES_DIR / "nexus-tray.png"
-    tray = QSystemTrayIcon(QIcon(str(tray_icon_path)))
-    tray.setToolTip("Nexus")
 
     menu = QMenu()
     open_action = menu.addAction("Abrir Nexus")
@@ -173,6 +199,7 @@ async def _run(app: QApplication, close_event: asyncio.Event) -> None:
 
 def main() -> int:
     _setup_logging()
+    _install_exception_hook()
 
     app = QApplication(sys.argv)
     app.setApplicationName("Nexus")

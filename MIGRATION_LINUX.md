@@ -150,3 +150,36 @@ Durante esta investigación se crearon varios componentes de prueba (`nexus_prob
   - **Segundo bug encontrado y corregido**: un `QWidget` genérico no pinta su `background-color`/`border` de QSS a menos que se le active `WA_StyledBackground` — sin este flag las tarjetas y las insignias de icono eran invisibles pese a tener estilos correctos. Corregido en `row_widget.py`.
   - Ícono de "Enlace" cambiado de `internet-web-browser` (un logo de navegador a todo color que, recoloreado, se veía como un círculo sólido) a `link` (glyph de línea fina, consistente con los demás iconos de tipo).
 - Verificado visualmente con capturas reales del panel principal y de Nexus Stack (con datos de prueba, no el historial real) antes/después de cada fix.
+
+## 2026-08-24 (tercera vuelta) — auditoría de calidad profesional: bugs reales, rendimiento, pulido
+
+Manuel pidió una auditoría honesta comparando contra una app profesional real, no un checklist de features. Encontrados y corregidos:
+
+### Bugs reales
+
+- **Crash de arranque introducido y atrapado en el momento**: al agregar la columna `search_text`, el script de `CREATE INDEX` se ejecutaba antes de que la migración `ALTER TABLE` la hubiera agregado a una base de datos ya existente (la de Manuel, con 141 items reales) — `sqlite3.OperationalError: no such column: search_text`. Se movió la creación del índice al método de migración, después de confirmar que la columna existe. El propio hook de excepciones nuevo (ver abajo) fue lo que lo hizo visible en el log en vez de fallar en silencio.
+- **Selección de pinboard se perdía en cada edición**: renombrar, cambiar ícono o mover un pinboard regresaba la vista a "Historial" porque `PinboardSidebar.refresh()` siempre hacía `setCurrentRow(0)` sin memoria de qué estaba seleccionado. Corregido para preservar la selección across refresh.
+- **`wl-paste --watch` sin vigilancia**: si el proceso muere (reinicio del compositor, bug del binario), la captura de portapapeles se detenía para siempre sin ningún aviso — ni en el log ni en la UI. Ahora se reinicia automáticamente con backoff (hasta 10 intentos, luego deja de insistir y lo deja registrado en el log).
+- **Filas de la lista sin estado hover**: las tarjetas custom (`ClipRowWidget`) no reaccionaban al pasar el mouse por encima — solo cambiaban al hacer clic. Se sentía "muerto"/genérico. Agregado `enterEvent`/`leaveEvent` + estado visual.
+- **N+1 queries en cada refresh()**: `recent()` hacía **una consulta SQL extra por cada fila** para traer sus pinboards (hasta 200 consultas adicionales en un solo refresh, disparado en cada tecla de búsqueda). Verificado con instrumentación: 0 consultas extra ahora para 133 resultados reales (antes: hasta 133).
+- **Búsqueda sensible a mayúsculas/acentos**: buscar "reunion" no encontraba "Reunión". SQLite `LIKE` es insensible a mayúsculas solo para ASCII, nunca para acentos. Se agregó una columna `search_text` normalizada (NFKD + strip de marcas combinantes + lowercase) poblada en cada captura, con migración/backfill para el historial existente. Verificado: `reunion`/`REUNION`/`reunión`/`diseño`/`DISEÑO`/`área`/`area` — los 8 encuentran el mismo resultado.
+
+### Rendimiento
+
+- **Debounce de búsqueda** (150ms): antes cada tecla presionada disparaba una consulta SQL completa + reconstrucción de hasta 200 widgets custom. Ahora espera a que el usuario deje de teclear.
+- **Límite de tamaño de imágenes**: una captura de pantalla 5K podía guardarse sin comprimir (varios MB por fila). Ahora se reduce a un máximo de 1600px por lado antes de llegar a SQLite, sin tocar imágenes que ya son pequeñas.
+- **Índice SQL en `search_text`** además del existente en `updated_at`.
+
+### Pulido / UX
+
+- **Estado "sin resultados" distinto de "historial vacío"**: buscar algo que no existe ahora dice "Sin resultados para «x»" en vez de mostrarse igual que un historial realmente vacío.
+- **Manejo global de excepciones**: cualquier excepción no capturada en un slot de Qt (antes: se imprimía a stderr y se perdía) ahora se registra con traceback completo en el mismo log — encontró el bug de `search_text` de arriba en el primer arranque tras el cambio.
+- **Notificación cuando el paste sintético falla**: si `ydotool` no está disponible o falla, antes el clip se copiaba al portapapeles pero no pasaba nada más, sin explicación. Ahora se muestra una notificación nativa de escritorio ("Nexus no pudo pegar... pégalo con Ctrl+V").
+- Efecto colateral detectado y corregido: las pruebas de los 4 temas dejaron "Tech Neon" activo en `theme.json` sobre la instalación real de Manuel — se restauró a "midnight_teal" (el que él ya estaba usando) antes de entregar.
+
+### No abordado esta vuelta (fuera de alcance por tiempo)
+
+- Undo/deshacer para "Eliminar" (ni el original en macOS lo tiene, así que no es una regresión, pero sería una mejora real sobre ambos).
+- Rotación del archivo de log (`~/.cache/nexus/nexus.log` crece indefinidamente).
+- Hot-plug de teclados nuevos para `evdev_stack_watcher.py` (detecta dispositivos solo al arrancar).
+- Fuente serif de Storem no siempre se aplica (limitación de Qt con el selector `*{font-family}` en QSS) — cosmético.

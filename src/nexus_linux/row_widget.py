@@ -39,6 +39,8 @@ class ClipRowWidget(QWidget):
         self.setObjectName("clipRow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setProperty("selected", "false")
+        self.setProperty("hovered", "false")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(10, 9, 12, 9)
@@ -88,3 +90,17 @@ class ClipRowWidget(QWidget):
         self.setProperty("selected", "true" if selected else "false")
         self.style().unpolish(self)
         self.style().polish(self)
+
+    def _repolish(self) -> None:
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def enterEvent(self, event) -> None:
+        self.setProperty("hovered", "true")
+        self._repolish()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.setProperty("hovered", "false")
+        self._repolish()
+        super().leaveEvent(event)

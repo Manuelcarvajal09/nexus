@@ -9,11 +9,23 @@ can belong to any number of them (many-to-many, unlike a single boolean
 import hashlib
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 from . import paths
+
+
+def normalize_for_search(text: str) -> str:
+    """Lowercase + strip accents (NFKD, drop combining marks) so searching
+    "reunion" finds "Reunión" -- SQLite's LIKE is ASCII-case-insensitive only,
+    it does nothing for accents, which matters a lot for Spanish text."""
+    if not text:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clip_items (
@@ -26,7 +38,8 @@ CREATE TABLE IF NOT EXISTS clip_items (
     source_app TEXT,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    search_text TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clip_items_updated_at ON clip_items(updated_at DESC);
 
@@ -106,6 +119,37 @@ class StorageService:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
+        self._migrate_search_text()
+
+    def _migrate_search_text(self) -> None:
+        """CREATE TABLE IF NOT EXISTS never adds columns to a table that
+        already existed (Manuel's real history predates search_text) --
+        ALTER TABLE + a one-time backfill covers that, cheaply skipped on
+        every later startup once every row already has it."""
+        columns = [row[1] for row in self._conn.execute("PRAGMA table_info(clip_items)")]
+        if "search_text" not in columns:
+            self._conn.execute("ALTER TABLE clip_items ADD COLUMN search_text TEXT")
+            self._conn.commit()
+
+        # Column is guaranteed to exist by this point either way (fresh DB:
+        # CREATE TABLE already had it; existing DB: ALTER TABLE just added
+        # it), so the index can always be created here, once.
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_clip_items_search_text ON clip_items(search_text)"
+        )
+        self._conn.commit()
+
+        rows = self._conn.execute(
+            "SELECT id, text_content, file_path FROM clip_items WHERE search_text IS NULL"
+        ).fetchall()
+        for item_id, text_content, file_path in rows:
+            combined = " ".join(part for part in (text_content, file_path) if part)
+            self._conn.execute(
+                "UPDATE clip_items SET search_text = ? WHERE id = ?",
+                (normalize_for_search(combined), item_id),
+            )
+        if rows:
+            self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -141,11 +185,13 @@ class StorageService:
             )
             self._conn.commit()
             return self.get(row[0])
+        search_text = normalize_for_search(" ".join(part for part in (text_content, file_path) if part))
         cur = self._conn.execute(
             """INSERT INTO clip_items
-               (content_hash, kind, text_content, image_data, file_path, source_app, created_at, updated_at, pinned)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-            (content_hash, kind, text_content, image_data, file_path, source_app, now, now),
+               (content_hash, kind, text_content, image_data, file_path, source_app,
+                created_at, updated_at, pinned, search_text)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+            (content_hash, kind, text_content, image_data, file_path, source_app, now, now, search_text),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -163,8 +209,8 @@ class StorageService:
             where.append("pi.pinboard_id = ?")
             params.append(pinboard_id)
         if query:
-            where.append("(text_content LIKE ? OR file_path LIKE ?)")
-            params += [f"%{query}%", f"%{query}%"]
+            where.append("search_text LIKE ?")
+            params.append(f"%{normalize_for_search(query)}%")
         where_sql = f"WHERE {' AND '.join(where)}" if where else ""
         params.append(limit)
         rows = self._conn.execute(
@@ -172,7 +218,7 @@ class StorageService:
                 ORDER BY updated_at DESC LIMIT ?""",
             params,
         ).fetchall()
-        return [self._row_to_item(r) for r in rows]
+        return self._rows_to_items(rows)
 
     def delete(self, item_id: int) -> None:
         self._conn.execute("DELETE FROM clip_items WHERE id = ?", (item_id,))
@@ -269,6 +315,23 @@ class StorageService:
         ).fetchall()
         return [r[0] for r in rows]
 
+    def _pinboards_for_items(self, item_ids: list[int]) -> dict[int, list[int]]:
+        """Batched version of pinboards_for_item -- recent() used to call the
+        single-item version once per row (an N+1 query: up to 201 SELECTs for
+        one 200-row refresh), which added up on every search keystroke and
+        every capture. One IN (...) query for the whole page instead."""
+        if not item_ids:
+            return {}
+        placeholders = ",".join("?" * len(item_ids))
+        rows = self._conn.execute(
+            f"SELECT item_id, pinboard_id FROM pinboard_items WHERE item_id IN ({placeholders})",
+            item_ids,
+        ).fetchall()
+        result: dict[int, list[int]] = {item_id: [] for item_id in item_ids}
+        for item_id, pinboard_id in rows:
+            result[item_id].append(pinboard_id)
+        return result
+
     # -----------------------------------------------------------------
 
     def _row_to_item(self, row) -> Optional[ClipItem]:
@@ -287,6 +350,21 @@ class StorageService:
             updated_at=row[8],
             pinboard_ids=self.pinboards_for_item(item_id),
         )
+
+    def _rows_to_items(self, rows) -> list[ClipItem]:
+        """Batch equivalent of _row_to_item for a whole result page -- see
+        _pinboards_for_items for why this matters."""
+        item_ids = [row[0] for row in rows]
+        pinboard_map = self._pinboards_for_items(item_ids)
+        return [
+            ClipItem(
+                id=row[0], content_hash=row[1], kind=row[2], text_content=row[3],
+                image_data=row[4], file_path=row[5], source_app=row[6],
+                created_at=row[7], updated_at=row[8],
+                pinboard_ids=pinboard_map.get(row[0], []),
+            )
+            for row in rows
+        ]
 
     @staticmethod
     def _row_to_pinboard(row) -> Optional[Pinboard]:
