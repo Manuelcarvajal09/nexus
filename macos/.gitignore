@@ -1,0 +1,18 @@
+# User clipboard history and Core Data external binary storage
+/data/
+/data-backup-*/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.Nexus_SUPPORT/
+
+# Generated application bundles and build products
+/build/
+/*.app/
+/*.app-backup-*/
+DerivedData/
+
+# macOS and Xcode user state
+.DS_Store
+*.xcuserstate
+xcuserdata/
